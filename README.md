@@ -98,10 +98,13 @@ uv sync                               # builds aerospace_mcp._native
 
 cp .env.example .env                  # optional: host/port/log level, LLM tools
 uv run aerospace-mcp                  # MCP server (stdio)
-uv run aerospace-mcp sse 0.0.0.0 8001 # MCP server (SSE, debugging)
+uv run aerospace-mcp sse 127.0.0.1 8001 # MCP server (SSE, debugging)
 uv run aerospace-mcp-http             # HTTP API
 uvicorn main:app --reload --port 8080 # HTTP API with auto-reload
 ```
+
+The SSE command omits tools that use the server's model-provider credentials.
+Use the stdio server or the local CLI for those tools.
 
 ### Docker
 

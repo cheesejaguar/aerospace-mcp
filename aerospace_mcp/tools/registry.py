@@ -96,6 +96,11 @@ from .units import (
     convert_units,
 )
 
+PROVIDER_TOOLS: dict[str, Callable[..., str]] = {
+    "format_data_for_tool": format_data_for_tool,
+    "select_aerospace_tool": select_aerospace_tool,
+}
+
 # Discovery tools first (kept eagerly loaded by deferred-loading clients),
 # then domain tools grouped by category.
 ALL_TOOLS: dict[str, Callable[..., str]] = {
@@ -159,8 +164,7 @@ ALL_TOOLS: dict[str, Callable[..., str]] = {
     "porkchop_plot_analysis": porkchop_plot_analysis,
     "monte_carlo_uncertainty_analysis": monte_carlo_uncertainty_analysis,
     # Agents
-    "format_data_for_tool": format_data_for_tool,
-    "select_aerospace_tool": select_aerospace_tool,
+    **PROVIDER_TOOLS,
 }
 
 # Tools that must stay eagerly loaded under deferred-loading configs.
