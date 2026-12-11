@@ -124,7 +124,7 @@ print(result)
 ## Parameter Reference
 
 ### density_altitude_calculator
-- `--pressure_altitude_ft` (float, required): Pressure altitude in feet
+- `--pressure_altitude_ft` (float, required): Pressure altitude in feet (may be negative, as on a high-pressure day at a sea-level field; every tool here accepts that)
 - `--temperature_c` (float, required): Outside air temperature in Celsius
 - `--dewpoint_c` (float, optional): Dewpoint for humidity correction
 
@@ -142,7 +142,11 @@ print(result)
 - `--cl_max_takeoff` (float, optional): Max CL with takeoff flaps
 - `--cl_max_landing` (float, optional): Max CL with landing flaps
 - `--altitude_ft` (float, default: 0): Pressure altitude in feet
-- `--load_factor` (float, default: 1.0)
+- `--load_factor` (float, default: 1.0): for a level turn at bank angle phi use 1 / cos(phi)
+
+Stall and reference speeds are calibrated airspeeds (KCAS, what the airspeed
+indicator shows), which barely change with altitude; the true airspeeds, which
+do grow with altitude, are listed separately under `true_airspeeds`.
 
 ### weight_and_balance
 - `--basic_empty_weight_kg` (float, required): Basic empty weight in kg
@@ -153,6 +157,8 @@ print(result)
 - `--forward_cg_limit_m` (float, optional): Forward CG limit
 - `--aft_cg_limit_m` (float, optional): Aft CG limit
 - `--max_takeoff_weight_kg` (float, optional)
+- `--mac_m` (float, optional): Mean aerodynamic chord length; with `lemac_m` the CG is also reported in %MAC
+- `--lemac_m` (float, optional): Position of the leading edge of the MAC
 
 ### takeoff_performance
 - `--weight_kg` (float, required): Takeoff weight in kg
@@ -161,6 +167,17 @@ print(result)
 - `--wind_kts` (float, default: 0): Headwind (+) or tailwind (-)
 - `--runway_slope_pct` (float, default: 0)
 - `--runway_condition` (one of: dry, wet, contaminated; default: dry)
+- `--thrust_to_weight` (float, default: 0.3): Takeoff thrust / weight
+- `--cl_max_takeoff` (float, default: 1.8): Max lift coefficient with takeoff flaps
+- `--wing_area_m2` (float, default: 100): Wing reference area
+- `--cd0` (float, default: 0.025), `--oswald_e` (float, default: 0.8), `--aspect_ratio` (float, default: 9): Drag polar
+
+The aircraft is described by these last six parameters, and their defaults are
+generic: set at least `wing_area_m2`, `cl_max_takeoff` and `thrust_to_weight`
+for the aircraft at hand (an A320 is about 122.6 m^2 and 2.2). Thrust does not
+lapse with altitude or temperature, so hot-and-high conditions lengthen the
+ground roll only through air density (1 / density ratio); lower
+`thrust_to_weight` yourself to account for the engine's thrust loss.
 
 ### landing_performance
 - `--weight_kg` (float, required): Landing weight in kg
@@ -169,11 +186,17 @@ print(result)
 - `--wind_kts` (float, default: 0)
 - `--runway_slope_pct` (float, default: 0)
 - `--runway_condition` (one of: dry, wet, contaminated; default: dry)
+- `--cl_max_landing` (float, default: 2.2): Max lift coefficient with landing flaps
+- `--wing_area_m2` (float, default: 100): Wing reference area
+- `--vref_factor` (float, default: 1.3): VREF as a multiple of the stall speed
+- `--approach_angle_deg` (float, default: 3.0): Approach path angle
+
+As for takeoff, set `wing_area_m2` and `cl_max_landing` for the aircraft at hand.
 
 ### fuel_reserve_calculator
 - `--regulation` (required): one of `FAR_91_IFR`, `FAR_91_VFR_DAY`, `FAR_91_VFR_NIGHT`, `FAR_121_DOMESTIC` (14 CFR 121.639), `FAR_121_FLAG` (121.645), `JAR_OPS`, `ICAO`; `FAR_91` and `FAR_121` are aliases for `FAR_91_IFR` and `FAR_121_DOMESTIC`
 - `--trip_fuel_kg` (float, required): Planned trip fuel in kg
 - `--cruise_fuel_flow_kg_hr` (float, required): Cruise fuel flow rate
-- `--flight_time_min` (float, required): Planned flight time in minutes
+- `--flight_time_min` (float, required): Planned flight time in minutes (only `FAR_121_FLAG` uses it, for its 10% of flight time)
 - `--alternate_fuel_kg` (float, default: 0): Fuel to fly to alternate
-- `--holding_altitude_ft` (float, default: 1500)
+- `--holding_altitude_ft` (float, default: 1500): Reported for reference only; holding fuel flow is 0.8 x the cruise fuel flow at any altitude

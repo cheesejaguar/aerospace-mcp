@@ -93,8 +93,14 @@ print(result)
 ### plan_flight
 - `--departure` (dict/JSON, required): `{"city": "...", "country": "...", "iata": "..."}`
 - `--arrival` (dict/JSON, required): `{"city": "...", "country": "...", "iata": "..."}`
-- `--aircraft` (dict/JSON, optional): `{"ac_type": "A320", "cruise_alt_ft": 35000}`
+- `--aircraft` (dict/JSON, optional): `{"ac_type": "A320", "cruise_alt_ft": 35000}`; `cruise_alt_ft` must be 8000-45000, optional `mass_kg` (default 85% of MTOW)
 - `--route_options` (dict/JSON, optional): `{"step_km": 100}`
+- `--wind` (dict/JSON, optional): `{"wind_speed_kts": 50, "wind_direction_deg": 270}`; the direction is where the wind blows FROM (0-360)
+
+Model notes: aircraft mass is constant (no fuel burn-off, so long-haul fuel is
+overestimated); wind is applied to the cruise segment only, using the route's
+initial bearing; below the CAS/Mach crossover altitude (about 30,000 ft) cruise
+is flown at the climb schedule's CAS rather than the cruise Mach.
 
 ### calculate_distance
 - `--lat1` (float, required): Latitude of first point in degrees
@@ -102,10 +108,13 @@ print(result)
 - `--lat2` (float, required): Latitude of second point in degrees
 - `--lon2` (float, required): Longitude of second point in degrees
 
+Distance is the WGS-84 geodesic. `initial_bearing_deg` and `final_bearing_deg`
+are compass bearings (0-360, clockwise from true north).
+
 ### get_aircraft_performance
 - `--aircraft_type` (str, required): ICAO aircraft type code (e.g., `A320`, `B738`, `B77W`)
 - `--distance_km` (float, required): Flight distance in kilometers
-- `--cruise_altitude_ft` (float, default: 35000): Cruise altitude in feet
+- `--cruise_altitude_ft` (float, default: 35000): Cruise altitude in feet (8000-45000)
 
 ### get_system_status
 No parameters.

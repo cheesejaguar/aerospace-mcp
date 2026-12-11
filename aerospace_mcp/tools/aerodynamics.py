@@ -16,6 +16,36 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+_WING_CONFIG_KEYS = frozenset(
+    {
+        "span_m",
+        "chord_root_m",
+        "chord_m",
+        "chord_tip_m",
+        "sweep_deg",
+        "dihedral_deg",
+        "twist_deg",
+        "airfoil_root",
+        "airfoil_tip",
+    }
+)
+
+
+def _reject_unknown_keys(name: str, given: dict, allowed) -> None:
+    """Raise for keys the tool would otherwise ignore.
+
+    Every key has a default, so a misspelt one (``span`` for ``span_m``,
+    ``alpha_deg_list`` where ``alpha_deg`` is expected) used to be dropped
+    silently and the analysis ran on the default value instead.
+    """
+    unknown = sorted(set(given) - set(allowed))
+    if unknown:
+        raise ValueError(
+            f"Unknown {name} key(s): {', '.join(map(repr, unknown))}. "
+            f"Allowed: {', '.join(sorted(allowed))}"
+        )
+
+
 def _append_method_and_warnings(result_lines: list[str], points) -> None:
     """Add the model name and the distinct warnings of ``points`` to the text."""
     methods = sorted({m for p in points if (m := getattr(p, "method", None))})
@@ -38,7 +68,7 @@ def wing_vlm_analysis(
 
     Args:
         wing_config: Wing configuration with keys:
-            - span_m: Wing span in meters
+            - span_m: Wing span in meters (projected span, tip to tip)
             - chord_root_m: Root chord in meters
             - chord_tip_m: Tip chord in meters (optional, defaults to chord_root_m)
             - sweep_deg: Quarter-chord sweep in degrees (optional, default 0)
@@ -55,6 +85,9 @@ def wing_vlm_analysis(
             - x_ref_mac: Moment reference as a fraction of the MAC from its
               leading edge (optional, default 0.25 = MAC quarter chord)
         analysis_options: Optional analysis settings (currently unused)
+
+        Unknown keys in wing_config or flight_conditions are an error (they
+        are not silently replaced by defaults).
 
     Returns:
         Formatted string with aerodynamic analysis results including CL, CD,
@@ -78,6 +111,13 @@ def wing_vlm_analysis(
     try:
         from ..integrations.aero import WingGeometry
         from ..integrations.aero import wing_vlm_analysis as _wing_analysis
+
+        _reject_unknown_keys("wing_config", wing_config, _WING_CONFIG_KEYS)
+        _reject_unknown_keys(
+            "flight_conditions",
+            flight_conditions,
+            {"alpha_deg_list", "mach", "reynolds", "x_ref_mac"},
+        )
 
         # Build WingGeometry from config dict, applying defaults for optional fields
         geometry = WingGeometry(
@@ -179,7 +219,9 @@ def airfoil_polar_analysis(
             database names or any NACA 4-digit; unknown names are an error)
         reynolds_number: Reynolds number (> 0)
         mach_number: Mach number (< 0.9)
-        alpha_range_deg: Optional angle of attack range, defaults to [-10, 20] deg
+        alpha_range_deg: Optional list of the angles of attack to evaluate, in
+            degrees, e.g. [-4, 0, 4, 8]. Each entry is one angle: it is not a
+            [start, end, step] triple. Defaults to -10 to 20 deg in 2 deg steps.
 
     Returns:
         Formatted string with airfoil polar data (CL, CD, CM about c/4, L/D vs.
@@ -268,6 +310,9 @@ def calculate_stability_derivatives(wing_config: dict, flight_conditions: dict) 
             - x_ref_mac: Moment reference (e.g. the CG) as a fraction of the
               MAC from its leading edge (optional, default 0.25)
 
+        Unknown keys are an error: this tool takes a single ``alpha_deg``,
+        not the ``alpha_deg_list`` of wing_vlm_analysis.
+
     Returns:
         JSON string with wing-alone stability derivatives:
         - CL_alpha: Local lift curve slope (dCL/dalpha) [1/rad] at alpha_deg
@@ -290,6 +335,11 @@ def calculate_stability_derivatives(wing_config: dict, flight_conditions: dict) 
     try:
         from ..integrations.aero import WingGeometry
         from ..integrations.aero import calculate_stability_derivatives as _stability
+
+        _reject_unknown_keys("wing_config", wing_config, _WING_CONFIG_KEYS)
+        _reject_unknown_keys(
+            "flight_conditions", flight_conditions, {"alpha_deg", "mach", "x_ref_mac"}
+        )
 
         # Build WingGeometry from config dict, applying defaults for optional fields
         geometry = WingGeometry(

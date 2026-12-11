@@ -39,22 +39,23 @@ tools with the same names and parameters.
 # Analyze a NACA 2412 airfoil
 aerospace-mcp-cli run airfoil_polar_analysis --airfoil_name NACA2412 --reynolds_number 1000000
 
-# NACA 0012 at specific Mach and alpha range
+# NACA 0012 at a specific Mach number and chosen angles of attack
+# (alpha_range_deg lists the angles themselves; it is not start/end/step)
 aerospace-mcp-cli run airfoil_polar_analysis \
   --airfoil_name NACA0012 \
   --reynolds_number 500000 \
   --mach_number 0.3 \
-  --alpha_range_deg '[-5, 15, 1]'
+  --alpha_range_deg '[-5, 0, 5, 10, 15]'
 
 # VLM wing analysis
 aerospace-mcp-cli run wing_vlm_analysis \
   --wing_config '{"span_m":10,"chord_root_m":2,"chord_tip_m":1,"sweep_deg":5,"dihedral_deg":3,"twist_deg":-2}' \
   --flight_conditions '{"alpha_deg_list":[0,2,4,6,8,10],"mach":0.2,"reynolds":1000000}'
 
-# Stability derivatives
+# Stability derivatives at one angle of attack (alpha_deg, not a list)
 aerospace-mcp-cli run calculate_stability_derivatives \
   --wing_config '{"span_m":10,"chord_root_m":2,"chord_tip_m":1}' \
-  --flight_conditions '{"alpha_deg_list":[5],"mach":0.2}'
+  --flight_conditions '{"alpha_deg":5,"mach":0.2,"x_ref_mac":0.2}'
 
 # Browse airfoil database
 aerospace-mcp-cli run get_airfoil_database
@@ -84,19 +85,31 @@ print(result)
 ## Parameter Reference
 
 ### wing_vlm_analysis
-- `--wing_config` (dict/JSON, required): Wing geometry — `span_m`, `chord_root_m`, `chord_tip_m`, `sweep_deg`, `dihedral_deg`, `twist_deg`, `airfoil_root`, `airfoil_tip`
-- `--flight_conditions` (dict/JSON, required): `alpha_deg_list`, `mach`, `reynolds`
-- `--analysis_options` (dict/JSON, optional): Additional analysis options
+- `--wing_config` (dict/JSON, required): Wing geometry — `span_m` (projected span), `chord_root_m`, `chord_tip_m`, `sweep_deg` (quarter chord), `dihedral_deg`, `twist_deg`, `airfoil_root`, `airfoil_tip`
+- `--flight_conditions` (dict/JSON, required): `alpha_deg_list`, `mach` (< 0.9), `reynolds`, `x_ref_mac` (moment reference as a fraction of the MAC, default 0.25)
+- `--analysis_options` (dict/JSON, optional): Reserved; currently unused
+
+Unknown keys in `wing_config` or `flight_conditions` are rejected with an error
+rather than silently replaced by defaults. The vortex-lattice solver runs only
+when the optional AeroSandbox package is installed (`pip install
+"aerospace-mcp[aircraft]"`); otherwise the tool uses a lifting-line / DATCOM
+estimate (Helmbold-Diederich lift slope, span efficiency 0.85). The output's
+`Method` line says which one ran.
 
 ### airfoil_polar_analysis
-- `--airfoil_name` (str, required): Airfoil designation (e.g., `NACA0012`, `NACA2412`)
+- `--airfoil_name` (str, required): Airfoil designation — a database name (`NACA0012`, `NACA2412`, `NACA4412`, `NACA6412`, `CLARKY`) or any NACA 4-digit name
 - `--reynolds_number` (float, default: 1000000): Reynolds number
 - `--mach_number` (float, default: 0.1): Mach number
-- `--alpha_range_deg` (list[float]/JSON, optional): Angle of attack range `[start, end, step]`
+- `--alpha_range_deg` (list[float]/JSON, optional): The angles of attack to evaluate, in degrees (a list of values such as `[-4, 0, 4, 8]`, not `[start, end, step]`); default -10 to 20 in 2 degree steps
 
 ### calculate_stability_derivatives
-- `--wing_config` (dict/JSON, required): Wing geometry parameters
-- `--flight_conditions` (dict/JSON, required): Flight conditions
+- `--wing_config` (dict/JSON, required): Wing geometry, same keys as `wing_vlm_analysis`
+- `--flight_conditions` (dict/JSON, required): `alpha_deg` (a single angle, default 2), `mach` (default 0.2), `x_ref_mac` (moment reference, e.g. the CG, as a fraction of the MAC; default 0.25)
+
+Wing-alone model: it returns `CL_alpha` and `CM_alpha` (per radian) with the
+aerodynamic centre fixed at 0.25 MAC, so `CM_alpha = CL_alpha * (x_ref_mac -
+0.25)` and is zero about the default reference. There is no tail, downwash,
+neutral point or lateral derivative; `CL_alpha_dot` and `CM_alpha_dot` are null.
 
 ### get_airfoil_database
 No parameters.

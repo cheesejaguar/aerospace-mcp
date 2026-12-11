@@ -31,13 +31,18 @@ def rocket_3dof_trajectory(
             propellant_mass_kg, diameter_m, length_m, optional cd and
             thrust_curve as [[time_s, thrust_n], ...])
         launch_conditions: Launch conditions (launch_angle_deg, default 90)
-        simulation_options: Optional simulation settings (dt_s, default 0.1;
-            max_time_s, default 300)
+        simulation_options: Optional simulation settings (dt_s, default 0.1,
+            0.001-10; max_time_s, default 300, at most 3600). Raise
+            max_time_s for flights that are still climbing after 300 s.
 
     Returns:
         Formatted string with trajectory analysis results including max altitude,
         max velocity, Mach number, apogee time, burnout time, max-Q, total
-        impulse, and specific impulse.
+        impulse, and specific impulse. The JSON block also carries
+        ``lifted_off`` and ``apogee_reached``; a warning is printed when the
+        motor never lifts the vehicle or when max_time_s ends the flight
+        while it is still climbing (the reported maximum altitude is then
+        only the altitude at the cut-off, not the apogee).
 
     Raises:
         No exceptions are raised directly; errors are returned as formatted strings.
@@ -51,8 +56,11 @@ def rocket_3dof_trajectory(
         vertical), D = 0.5 * rho(h) * v^2 * Cd * A_ref is aerodynamic drag
         opposing the velocity with altitude-dependent density, and m is the
         instantaneous mass (mass flow proportional to thrust, so the
-        propellant runs out when the thrust curve ends). The run ends at
-        apogee, ground impact, or max_time_s.
+        propellant runs out when the thrust curve ends). The vehicle waits
+        on the pad until thrust exceeds weight, so thrust curves may start
+        at zero. Gravity is constant. The run ends just after apogee or at
+        max_time_s. Burnout is the end of thrust (thrust below 1e-6 of its
+        peak).
     """
     try:
         from ..integrations.rockets import (
@@ -91,6 +99,25 @@ def rocket_3dof_trajectory(
             f"  Total Impulse: {performance.total_impulse_ns:.0f} N⋅s",
             f"  Specific Impulse: {performance.specific_impulse_s:.1f} s",
         ]
+
+        lifted_off = trajectory.lifted_off()
+        apogee_reached = trajectory.apogee_reached()
+        warnings = []
+        if not lifted_off:
+            warnings.append(
+                "The vehicle never left the pad: thrust never exceeded its "
+                "weight. Check the thrust curve and masses."
+            )
+        elif not apogee_reached:
+            warnings.append(
+                f"The flight was still climbing when the simulation stopped "
+                f"at max_time_s = {options.get('max_time_s', 300.0):g} s, so "
+                "'Max Altitude' and 'Apogee Time' are the values at the "
+                "cut-off, not the apogee. Raise simulation_options.max_time_s "
+                "(up to 3600)."
+            )
+        if warnings:
+            result_lines.extend(["", "WARNING:"] + [f"  {w}" for w in warnings])
 
         # Add trajectory points summary
         if len(trajectory):
@@ -131,7 +158,10 @@ def rocket_3dof_trajectory(
                     "max_q_pa": performance.max_q_pa,
                     "total_impulse_ns": performance.total_impulse_ns,
                     "specific_impulse_s": performance.specific_impulse_s,
-                }
+                },
+                "lifted_off": lifted_off,
+                "apogee_reached": apogee_reached,
+                "warnings": warnings,
             },
             indent=2,
             allow_nan=False,
@@ -164,8 +194,8 @@ def estimate_rocket_sizing(
             estimate
 
     Returns:
-        JSON string with sizing estimates including propellant mass, dry mass,
-        total mass, structural dimensions, the delta-V budget with and
+        JSON string with sizing estimates including propellant mass,
+        structure mass, total mass, structural dimensions, the delta-V budget with and
         without margin, and a feasibility flag (an infeasible single stage
         reports null masses and the reason).
 
@@ -208,17 +238,30 @@ def optimize_launch_angle(
 
     Args:
         rocket_geometry: Rocket geometry parameters
-        target_range_m: Optional target range in meters (not used yet:
-            downrange distance is not modelled)
+        target_range_m: Optional target range in meters. With
+            optimize_for='range' the result reports whether the maximum
+            achievable range reaches it; the search itself always maximizes
+            range.
         optimize_for: Optimization objective ('altitude' or 'range')
         angle_bounds_deg: Launch angle bounds in degrees
 
     Returns:
         JSON string with optimization results including optimal angle and
-        resulting performance metrics.
+        resulting performance metrics. ``optimal_objective`` is the apogee
+        (m) for 'altitude' and the downrange distance at the return to
+        launch altitude (m) for 'range'.
 
     Raises:
         No exceptions are raised directly; errors are returned as formatted strings.
+
+    Note:
+        Candidates are simulated for up to 3600 s (to apogee, or to impact
+        for range). Thrust follows the launch angle for the first 5 s and
+        is vertical afterwards (no gravity turn), so range comes from the
+        horizontal velocity gained in those 5 s and, for most rockets, is
+        largest at the lowest allowed angle. The golden-section search
+        assumes a single optimum within the bounds and returns an optimum
+        at a bound to within its 0.1 degree tolerance.
     """
     try:
         from ..integrations.trajopt import (
@@ -239,14 +282,17 @@ def optimize_launch_angle(
             "optimize_for": optimize_for,
             "optimal_launch_angle_deg": result.optimal_parameters["launch_angle_deg"],
             "optimal_objective": result.optimal_objective,
+            "objective_units": "m",
             "angle_bounds_deg": list(angle_bounds_deg),
             "performance": asdict(result.performance),
         }
         if optimize_for == "range":
-            output["note"] = (
-                "Downrange distance is not modelled by the 3DOF simulation; "
-                "range optimization cannot distinguish launch angles."
-            )
+            output["optimal_range_m"] = result.optimal_objective
+            if target_range_m is not None:
+                output["target_range_m"] = target_range_m
+                output["target_range_reachable"] = (
+                    result.optimal_objective >= target_range_m
+                )
 
         return json.dumps(output, indent=2, allow_nan=False)
 

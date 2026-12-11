@@ -156,7 +156,14 @@ def genetic_algorithm_optimization(
             (optional), "mass_kg": float (optional, default 1000)}`` in SI
             units (s, m, m/s, N, kg) with Earth-centred positions (the
             altitude constraint uses |r| - 6378.137 km); 2-100 waypoints
-            with strictly increasing times.
+            with strictly increasing times. Every constraint is enforced
+            by a quadratic penalty: thrust and thrust acceleration
+            (|F| / mass) at each waypoint, altitude at each waypoint, the
+            total delta-V, and the first/last waypoint time against
+            ``time_bounds_s`` (raise it for trajectories longer than a day).
+            Delta-V and fuel integrate the waypoint thrust with the
+            trapezoid rule (Isp 300 s), so the first waypoint's thrust
+            counts too.
         ga_parameters: Optional GA parameters: population_size (3-200,
             default 50), generations (1-500, default 100), mutation_rate
             (0-1, default 0.1), crossover_rate (0-1, default 0.8),
@@ -267,14 +274,26 @@ def porkchop_plot_analysis(
     Args:
         departure_body: Departure body ('Earth' or 'Mars')
         arrival_body: Arrival body ('Earth' or 'Mars')
-        departure_date_range: Departure dates to evaluate (ISO format)
-        arrival_date_range: Arrival dates to evaluate (ISO format)
+        departure_date_range: Departure dates to evaluate (a list of ISO
+            dates; every date is one grid line, it is not a start/end pair)
+        arrival_date_range: Arrival dates to evaluate (a list of ISO dates)
         analysis_options: Optional analysis settings: ``min_tof_days``
             (default 100) and ``max_tof_days`` (default 400)
 
     Returns:
-        JSON string with porkchop plot data (departure date vs arrival date
-        grid with delta-V contours for identifying optimal launch windows).
+        JSON string with porkchop plot data: for each departure/arrival
+        pair the time of flight, ``c3_km2_s2`` (departure characteristic
+        energy), ``departure_v_infinity_ms`` and ``arrival_v_infinity_ms``
+        (hyperbolic excess speeds) and ``delta_v_ms`` (the injection burn
+        from a 200 km circular parking orbit around the departure body);
+        plus the minimum-C3 transfer and summary statistics.
+
+    Note:
+        Planet positions come from JPL's approximate Keplerian elements
+        (elliptical, inclined orbits at their real phases, valid
+        1800-2050), which place launch windows to within a day or two:
+        Earth-Mars windows fall in late 2024, late 2026 and late 2028.
+        Each cell is a single-revolution prograde Lambert arc.
 
     Raises:
         No exceptions are raised directly; errors are returned as formatted strings.

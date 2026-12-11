@@ -287,9 +287,12 @@ impl From<rocket::SimError> for OptimizeError {
 /// `(angle_deg, objective_value)` where the value is the *minimized* one
 /// (negative altitude for `"max_altitude"`).
 ///
-/// Objectives: `"max_altitude"`; `"max_range"` is accepted but downrange is
-/// not modelled, so it is constant zero (as in the Python original). Other
-/// objectives, invalid geometry and non-finite bounds are errors.
+/// Objectives: `"max_altitude"` and `"max_range"` (downrange distance at
+/// the return to launch altitude, value = negative metres). Candidates run
+/// for up to [`rocket::MAX_SIM_TIME_S`] so that the altitude is the apogee
+/// and the range is the impact point, not wherever a shorter time limit cut
+/// the flight off. Other objectives, invalid geometry and non-finite bounds
+/// are errors.
 pub fn optimize_launch_angle(
     geometry: &Geometry,
     atmosphere: &AtmosphereTable,
@@ -313,12 +316,14 @@ pub fn optimize_launch_angle(
     let eval = |angle: f64| -> Result<f64, rocket::SimError> {
         let opts = SimOptions {
             launch_angle_deg: angle,
+            max_time_s: rocket::MAX_SIM_TIME_S,
+            run_to_impact: objective == "max_range",
             ..SimOptions::default()
         };
-        rocket::simulate_into(geometry, atmosphere, &opts, &mut buffer)?;
+        let summary = rocket::simulate_into(geometry, atmosphere, &opts, &mut buffer)?;
         Ok(match objective {
             "max_altitude" => -rocket::analyze(&buffer).max_altitude_m,
-            _ => -0.0,
+            _ => -summary.downrange_m,
         })
     };
     Ok(golden_section_search(eval, lower_deg, upper_deg, 0.1, 50)?)
@@ -381,9 +386,10 @@ pub struct ThrustProfileResult {
 /// `"min_max_q"`, and `"min_gravity_loss"` (approximated as
 /// `g0 * burnout_time`; with a fixed burn time this is nearly constant, so
 /// the optimizer usually returns the starting profile). Candidates are
-/// simulated with the default settings (`dt_s = 0.1`, `max_time_s = 300`),
-/// the same ones the caller uses to report the final trajectory, so the
-/// minimized value is that trajectory's metric.
+/// simulated with `dt_s = 0.1` and `max_time_s` =
+/// [`rocket::MAX_SIM_TIME_S`] (so apogee is reached), the same settings the
+/// caller uses to report the final trajectory, so the minimized value is
+/// that trajectory's metric.
 ///
 /// The search starts from constant thrust and runs
 /// [`projected_descent_line_search`] on the objective divided by its value
@@ -429,7 +435,10 @@ pub fn optimize_thrust_profile(
         }
     };
 
-    let opts = SimOptions::default();
+    let opts = SimOptions {
+        max_time_s: rocket::MAX_SIM_TIME_S,
+        ..SimOptions::default()
+    };
     let mut candidate = geometry.clone();
     let mut buffer: Vec<TrajectoryPoint> = Vec::new();
     let mut eval = |multipliers: &[f64]| -> Result<f64, OptimizeError> {
@@ -628,6 +637,31 @@ mod tests {
         let mut bad = test_rocket();
         bad.dry_mass_kg = 0.0;
         assert!(optimize_launch_angle(&bad, &atm, "max_altitude", 80.0, 90.0).is_err());
+    }
+
+    #[test]
+    fn launch_angle_for_range_maximizes_downrange() {
+        // Range used to be a constant-zero objective, so the search drifted
+        // to the upper bound: straight up, the angle with the least range.
+        let (g, atm) = (test_rocket(), test_atmosphere());
+        let (angle, value) = optimize_launch_angle(&g, &atm, "max_range", 45.0, 90.0).unwrap();
+        assert!(angle < 46.0, "angle {angle}");
+        assert!(value < -100.0, "range {}", -value);
+        // It is the best of a coarse scan of the same objective.
+        for candidate in [50.0, 60.0, 70.0, 80.0, 89.0] {
+            let opts = SimOptions {
+                launch_angle_deg: candidate,
+                max_time_s: rocket::MAX_SIM_TIME_S,
+                run_to_impact: true,
+                ..SimOptions::default()
+            };
+            let mut buffer = Vec::new();
+            let summary = rocket::simulate_into(&g, &atm, &opts, &mut buffer).unwrap();
+            assert!(
+                summary.downrange_m < -value,
+                "{candidate} deg beats the optimum"
+            );
+        }
     }
 
     #[test]

@@ -88,9 +88,19 @@ class TestWingLiftSlope:
         expected = _helmbold(A, sweep_c2_deg=math.degrees(math.atan(tan_c2)))
         assert _slope(g) == pytest.approx(expected, rel=1e-6)
 
-    def test_dihedral_cos_squared(self):
+    def test_dihedral_uses_projected_span(self):
+        """span_m is the projected span, so the panels form a flat wing of
+        aspect ratio A / cos(G) whose lift, referred to the projected area,
+        is scaled by cos(G) (cos^2 G would apply to the true panel area)."""
+        cos_g = math.cos(math.radians(10.0))
         ratio = _slope(_rect(dihedral_deg=10.0)) / _slope(_rect())
-        assert ratio == pytest.approx(math.cos(math.radians(10.0)) ** 2, rel=1e-9)
+        assert ratio == pytest.approx(
+            _helmbold(8.0 / cos_g) * cos_g / _helmbold(8.0), rel=1e-9
+        )
+        # A vortex-lattice wing loses about 1.6% of its lift slope at 15 deg
+        # of dihedral (projected span fixed); cos^2 would be 6.7%.
+        ratio_15 = _slope(_rect(dihedral_deg=15.0)) / _slope(_rect())
+        assert ratio_15 == pytest.approx(0.984, abs=0.015)
 
     @pytest.mark.parametrize("mach", [0.9, 0.95, 1.2, 2.0])
     def test_transonic_and_supersonic_rejected(self, mach):
@@ -109,11 +119,15 @@ class TestWingLiftSlope:
 
 class TestWingLift:
     def test_cambered_zero_alpha_lift_is_3d(self):
-        """CL(0) = CL_alpha * (-alpha_0L), not the 2-D cl0 (0.25)."""
+        """CL(0) = CL_alpha * (-alpha_0L), not the 2-D cl0 (0.228).
+
+        NACA 2412 mean line: alpha_0L = -2.08 deg (thin-airfoil theory).
+        """
         r = wing_vlm_analysis(_rect(airfoil="NACA2412"), [0.0], 0.0)
-        alpha_l0 = -0.25 / 6.28
+        alpha_l0 = -0.228 / 6.28
+        assert math.degrees(alpha_l0) == pytest.approx(-2.08, abs=0.01)
         assert r[0].CL == pytest.approx(_helmbold(8.0) * -alpha_l0, rel=1e-6)
-        assert r[0].CL == pytest.approx(0.195, abs=0.003)
+        assert r[0].CL == pytest.approx(0.178, abs=0.003)
 
     def test_linear_twist_shifts_zero_lift_angle(self):
         """Washout raises alpha_0L by |eps| * eta_mac (0.5 for a rectangle)."""
@@ -189,7 +203,7 @@ class TestPitchingMoment:
     def test_section_moment_constant_about_quarter_chord(self):
         """Thin-airfoil theory: cm_c/4 is constant (was cm0 + 0.01 cl)."""
         r = airfoil_polar_analysis("NACA2412", [-4, 0, 4, 8], 1e6, 0.0)
-        assert all(p.cm == pytest.approx(-0.05) for p in r)
+        assert all(p.cm == pytest.approx(-0.053) for p in r)
 
 
 class TestStabilityDerivatives:

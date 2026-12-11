@@ -46,10 +46,14 @@ _MU_EARTH = 3.986004418e14
 # Size limits so a single tool call cannot run unbounded.
 _MAX_STATE_DIM = 50
 _MAX_MEASUREMENTS = 10_000
-# Two-body propagation: RK4 sub-step of at most 10 s, at most 2000
-# sub-steps per measurement interval (longer gaps use longer sub-steps).
+# Two-body propagation: RK4 with sub-steps of at most 10 s for gaps of up
+# to 2000 sub-steps (20,000 s). Longer gaps switch to an adaptive
+# high-order integrator rather than stretching the RK4 step: a one-week gap
+# used to run at 302 s steps and put a 6778 km orbit 1200 km below it.
 _ORBIT_MAX_SUBSTEP_S = 10.0
 _ORBIT_MAX_SUBSTEPS = 2000
+# Longest gap between measurements the orbital model propagates across.
+_ORBIT_MAX_GAP_S = 30 * 86400.0
 _MAX_LQR_DIM = 100
 
 
@@ -183,7 +187,8 @@ def _two_body_propagate(x, dt: float):
 
         A = [[0, I], [G, 0]],   G = mu / |r|^5 * (3 r r^T - |r|^2 I)
 
-    using fixed-step RK4 (sub-step <= 10 s).
+    using fixed-step RK4 (sub-step <= 10 s) for gaps up to 20,000 s and an
+    adaptive 8th-order Runge-Kutta (DOP853) for longer ones (up to 30 days).
 
     Args:
         x: State [x, y, z, vx, vy, vz] in m and m/s (Earth-centred inertial).
@@ -215,8 +220,31 @@ def _two_body_propagate(x, dt: float):
         return np.concatenate([v, acc, (A @ phi).ravel()])
 
     y = np.concatenate([np.asarray(x, dtype=float), np.eye(6).ravel()])
-    if dt > 0:
-        n_sub = min(_ORBIT_MAX_SUBSTEPS, max(1, math.ceil(dt / _ORBIT_MAX_SUBSTEP_S)))
+    if dt > _ORBIT_MAX_GAP_S:
+        raise ValueError(
+            f"orbital model: a {dt:.0f} s gap between measurements exceeds the "
+            f"{_ORBIT_MAX_GAP_S:.0f} s (30 day) propagation limit"
+        )
+    if dt > _ORBIT_MAX_SUBSTEPS * _ORBIT_MAX_SUBSTEP_S:
+        # Long gap: adaptive 8th-order Runge-Kutta keeps the error at the
+        # metre level over weeks, where fixed-step RK4 would need hundreds
+        # of thousands of steps.
+        from scipy.integrate import solve_ivp
+
+        atol = np.concatenate([np.full(3, 1e-4), np.full(3, 1e-7), np.full(36, 1e-9)])
+        solution = solve_ivp(
+            lambda _t, state: deriv(state),
+            (0.0, dt),
+            y,
+            method="DOP853",
+            rtol=1e-11,
+            atol=atol,
+        )
+        if not solution.success:
+            raise ValueError(f"orbital propagation failed: {solution.message}")
+        y = solution.y[:, -1]
+    elif dt > 0:
+        n_sub = max(1, math.ceil(dt / _ORBIT_MAX_SUBSTEP_S))
         h = dt / n_sub
         for _ in range(n_sub):
             k1 = deriv(y)
@@ -435,22 +463,22 @@ def kalman_filter_state_estimation(
                     "num_measurements": len(measurements),
                 },
                 "output": {
-                    "final_state": [round(s, 6) for s in final_state],
-                    "final_state_std": [
-                        round(math.sqrt(max(0, c)), 6) for c in final_cov
-                    ],
+                    # Significant figures, not decimals: a 2.3e-6 state
+                    # rounded to 6 decimals is 2e-06 with sigma 0.0.
+                    "final_state": [_sig(s) for s in final_state],
+                    "final_state_std": [_sig(math.sqrt(max(0, c))) for c in final_cov],
                     "final_time": times[-1] if times else initial_time,
                     "num_states_estimated": len(filtered_states),
                 },
                 "statistics": {
-                    "innovation_rms": [round(r, 6) for r in innovation_rms],
+                    "innovation_rms": [_sig(r) for r in innovation_rms],
                     # Normalised innovation squared y^T S^-1 y; its mean is
                     # ~m (measurement dimension) for a consistent filter.
-                    "mean_nis": round(mean_nis, 6) if mean_nis is not None else None,
+                    "mean_nis": _sig(mean_nis) if mean_nis is not None else None,
                 },
                 "filtered_times": times[-10:],
                 "filtered_states": [
-                    [round(s, 6) for s in state] for state in filtered_states[-10:]
+                    [_sig(s) for s in state] for state in filtered_states[-10:]
                 ],
                 "implementation": "numpy",
             }
@@ -458,14 +486,14 @@ def kalman_filter_state_estimation(
 
         state_labels = _state_labels(dynamics_model, n)
         final_state_str = ", ".join(
-            f"{state_labels[i]}={final_state[i]:.4f}" for i in range(n)
+            f"{state_labels[i]}={_fmt_num(final_state[i])}" for i in range(n)
         )
         final_std_str = ", ".join(
-            f"σ_{state_labels[i]}={math.sqrt(max(0, final_cov[i])):.4f}"
+            f"σ_{state_labels[i]}={_fmt_num(math.sqrt(max(0, final_cov[i])))}"
             for i in range(n)
         )
         last_rows = "\n".join(
-            f"  t={t:g}: {[round(s, 3) for s in state]}"
+            f"  t={t:g}: {[float(_fmt_num(s)) for s in state]}"
             for t, state in zip(times[-10:], filtered_states[-10:], strict=True)
         )
 
@@ -483,7 +511,7 @@ Final State Uncertainty (1σ):
   {final_std_str}
 
 Innovation Statistics (RMS):
-  {", ".join(f"{r:.4f}" for r in innovation_rms) if innovation_rms else "N/A"}
+  {", ".join(_fmt_num(r) for r in innovation_rms) if innovation_rms else "N/A"}
 
 Last {min(10, len(filtered_states))} States:
 {last_rows}
@@ -516,20 +544,78 @@ def _state_labels(dynamics_model: str, n: int) -> list[str]:
 # ===========================================================================
 
 
-def _eig_pairs(values) -> list[list[float]]:
-    """Eigenvalues as [real, imag] pairs, sorted by real then imaginary part."""
+#: Significant figures kept in reported numbers.
+_SIG_FIGS = 10
+
+
+def _sig(value: float, scale: float = 0.0) -> float:
+    """Round to ``_SIG_FIGS`` significant figures for reporting.
+
+    Fixed decimal places destroy small quantities: a gain of 1e-7 rounded
+    to 6 decimals is 0.0, and a controller built from the reported matrix
+    is then not the one that was designed. Values below ``1e-12 * scale``
+    are rounding noise relative to the other entries and are reported as
+    exactly 0.
+    """
+    value = float(value)
+    if value == 0.0 or not math.isfinite(value):
+        return value + 0.0  # "+ 0.0" turns -0.0 into 0.0
+    if abs(value) < 1e-12 * scale:
+        return 0.0
+    return float(f"{value:.{_SIG_FIGS}g}")
+
+
+def _fmt_num(value: float) -> str:
+    """Compact text form of a number with 6 significant figures."""
+    return f"{float(value):.6g}"
+
+
+def _raw_eig_pairs(values) -> list[list[float]]:
+    """Eigenvalues as unrounded [real, imag] pairs, sorted by real then imag."""
     pairs = [[float(complex(e).real), float(complex(e).imag)] for e in values]
     pairs.sort(key=lambda p: (p[0], p[1]))
-    # "+ 0.0" turns -0.0 into 0.0
-    return [[round(re, 6) + 0.0, round(im, 6) + 0.0] for re, im in pairs]
+    return pairs
+
+
+def _eig_pairs(values) -> list[list[float]]:
+    """Eigenvalues as [real, imag] pairs for reporting (significant figures)."""
+    pairs = _raw_eig_pairs(values)
+    scale = max((math.hypot(re, im) for re, im in pairs), default=0.0)
+    return [[_sig(re, scale), _sig(im, scale)] for re, im in pairs]
 
 
 def _fmt_complex(pair: list[float]) -> str:
     """Format a [real, imag] pair for the text summary."""
     re, im = pair
-    if abs(im) < 1e-12:
-        return f"{re:.4f}"
-    return f"{re:.4f}{im:+.4f}j"
+    if abs(im) < 1e-12 * max(abs(re), abs(im), 1e-300):
+        return _fmt_num(re)
+    return f"{re:.6g}{im:+.6g}j"
+
+
+def _rank_test_pair(A, B):
+    """A similarity-balanced, scaled copy of (A, B) for rank tests.
+
+    Controllability and stabilizability are properties of the pair, not of
+    the units the states happen to be in, but ``matrix_rank`` on the raw
+    matrices is not: states spanning many decades (metres next to rad/s)
+    or a slow time scale push genuine directions below its tolerance.
+    Balancing A, scaling it to unit norm and normalizing B's columns leave
+    every rank unchanged and make the test far less sensitive to scaling.
+
+    Returns:
+        ``(A_scaled, B_scaled, time_scale)`` with ``A_scaled = T^-1 A T /
+        time_scale``; eigenvalues of ``A_scaled`` are those of A divided by
+        ``time_scale``.
+    """
+    import numpy as np
+    import scipy.linalg
+
+    A_bal, T = scipy.linalg.matrix_balance(A)
+    B_bal = np.linalg.solve(T, B)
+    norms = np.linalg.norm(B_bal, axis=0)
+    B_bal = B_bal / np.where(norms > 0, norms, 1.0)
+    time_scale = float(np.linalg.norm(A_bal, 2)) or 1.0
+    return A_bal / time_scale, B_bal, time_scale
 
 
 def lqr_controller_design(
@@ -603,22 +689,39 @@ def lqr_controller_design(
         input_names = list(input_names or [])
         input_names += [f"u{i + 1}" for i in range(len(input_names), m)]
 
+        # Rank tests run on a balanced, scaled copy of (A, B): the ranks are
+        # unchanged, but the numerical test no longer depends on the units
+        # of the states or on the time scale of the dynamics.
+        A_rank, B_rank, time_scale = _rank_test_pair(A, B)
+
         # Controllability: rank of C = [B, AB, A^2B, ..., A^{n-1}B] must be n.
-        blocks = [B]
+        # Each block is normalized (a column scaling, which keeps the rank).
+        blocks = [B_rank]
         for _ in range(n - 1):
-            blocks.append(A @ blocks[-1])
+            block = A_rank @ blocks[-1]
+            norms = np.linalg.norm(block, axis=0)
+            blocks.append(block / np.where(norms > 0, norms, 1.0))
         ctrb_rank = int(np.linalg.matrix_rank(np.hstack(blocks)))
         controllable = ctrb_rank == n
 
         # Stabilizability (PBH test): every eigenvalue with Re >= 0 must be
-        # controllable, i.e. rank([A - lambda I, B]) = n.
+        # controllable, i.e. rank([A - lambda I, B]) = n. A controllable
+        # pair is stabilizable by definition, so the test is only needed
+        # (and only trusted) when the controllability rank is deficient.
         ol_eigs = np.linalg.eigvals(A)
-        uncontrollable_unstable = [
-            lam
-            for lam in ol_eigs
-            if lam.real >= -1e-9
-            and np.linalg.matrix_rank(np.hstack([A - lam * np.eye(n), B])) < n
-        ]
+        uncontrollable_unstable = (
+            []
+            if controllable
+            else [
+                lam
+                for lam in ol_eigs
+                if lam.real >= -1e-9 * time_scale
+                and np.linalg.matrix_rank(
+                    np.hstack([A_rank - (lam / time_scale) * np.eye(n), B_rank])
+                )
+                < n
+            ]
+        )
         stabilizable = not uncontrollable_unstable
 
         if not stabilizable:
@@ -630,7 +733,7 @@ def lqr_controller_design(
                         "eigenvalues with non-negative real part, so no "
                         "state feedback can stabilize it"
                     ),
-                    "is_controllable": False,
+                    "is_controllable": controllable,
                     "controllability_rank": ctrb_rank,
                     "required_rank": n,
                     "uncontrollable_unstable_eigenvalues": _eig_pairs(
@@ -642,14 +745,22 @@ def lqr_controller_design(
             )
 
         # Solve the CARE A^T S + S A - S B R^-1 B^T S + Q = 0, K = R^-1 B^T S.
+        # The gain depends only on the ratio of Q to R: (cQ, cR) gives the
+        # same K and c times S. The Riccati solver is not scale-invariant,
+        # though, and fails or loses accuracy for large |R| (routine with
+        # Bryson's rule for small control limits), so solve the problem
+        # normalized by |R| and scale S back.
+        weight_scale = float(np.linalg.norm(R, 2))
+        Q_n, R_n = Q / weight_scale, R / weight_scale
         try:
             if use_control:
-                K, S, _ = control.lqr(A, B, Q, R)
+                K, S_n, _ = control.lqr(A, B, Q_n, R_n)
                 K = np.atleast_2d(np.asarray(K, dtype=float))
-                S = np.atleast_2d(np.asarray(S, dtype=float))
+                S_n = np.atleast_2d(np.asarray(S_n, dtype=float))
             else:
-                S = scipy.linalg.solve_continuous_are(A, B, Q, R)
-                K = np.linalg.solve(R, B.T @ S)
+                S_n = scipy.linalg.solve_continuous_are(A, B, Q_n, R_n)
+                K = np.linalg.solve(R_n, B.T @ S_n)
+            S = S_n * weight_scale
         except Exception as exc:
             return json.dumps(
                 {
@@ -658,8 +769,11 @@ def lqr_controller_design(
                     "controllability_rank": ctrb_rank,
                     "required_rank": n,
                     "suggestion": (
-                        "(Q, A) must be detectable: every unstable or "
-                        "marginally stable mode must be penalised in Q"
+                        "Either (Q, A) is not detectable (every unstable or "
+                        "marginally stable mode must be penalised in Q), or "
+                        "the problem is numerically ill-conditioned: rescale "
+                        "the states and inputs so that A, B, Q and R have "
+                        "entries of comparable magnitude"
                     ),
                 },
                 indent=2,
@@ -671,25 +785,26 @@ def lqr_controller_design(
         ol_pairs = _eig_pairs(ol_eigs)
         cl_pairs = _eig_pairs(cl_eigs)
 
-        # Analyze closed-loop poles: for s = sigma +/- j*omega,
-        #   wn = |s|,  zeta = -sigma / wn
+        # Analyze closed-loop poles from the unrounded eigenvalues: for
+        # s = sigma +/- j*omega,  wn = |s|,  zeta = -sigma / wn
         cl_poles_info = []
-        for re, im in cl_pairs:
-            if abs(im) > 1e-12:
+        eig_scale = max((abs(complex(e)) for e in cl_eigs), default=0.0)
+        for (re, im), reported in zip(_raw_eig_pairs(cl_eigs), cl_pairs, strict=True):
+            if abs(im) > 1e-12 * eig_scale:
                 wn = math.hypot(re, im)  # Natural frequency
                 cl_poles_info.append(
                     {
-                        "pole": [re, im],
-                        "natural_freq_rad_s": round(wn, 4),
-                        "damping_ratio": round(-re / wn, 4),
+                        "pole": reported,
+                        "natural_freq_rad_s": _sig(wn),
+                        "damping_ratio": _sig(-re / wn),
                     }
                 )
             else:
                 cl_poles_info.append(
                     {
-                        "pole": [re, im],
+                        "pole": reported,
                         # Undefined for a pole at the origin
-                        "time_constant_s": round(-1 / re, 4) if re != 0 else None,
+                        "time_constant_s": _sig(-1 / re) if re != 0 else None,
                     }
                 )
 
@@ -722,10 +837,11 @@ def lqr_controller_design(
                     "required_rank": n,
                 },
                 "lqr_solution": {
-                    "gain_matrix_K": [
-                        [round(k, 6) + 0.0 for k in row] for row in K_list
-                    ],
-                    "cost_matrix_S_diagonal": [round(S[i][i], 6) for i in range(n)],
+                    # Significant figures, not decimals: small gains matter.
+                    # (No snapping to zero either: states in different
+                    # units make entries differ by many decades.)
+                    "gain_matrix_K": [[_sig(k) for k in row] for row in K_list],
+                    "cost_matrix_S_diagonal": [_sig(S[i][i]) for i in range(n)],
                 },
                 "stability_analysis": {
                     "closed_loop_stable": stable,
@@ -741,7 +857,7 @@ def lqr_controller_design(
 
         # Format gain matrix display
         K_str = "\n    ".join(
-            f"{input_names[i]}: [{', '.join(f'{K_list[i][j]:+.4f}·{state_names[j]}' for j in range(n))}]"
+            f"{input_names[i]}: [{', '.join(f'{K_list[i][j]:+.6g}·{state_names[j]}' for j in range(n))}]"
             for i in range(m)
         )
         warn_str = "".join(f"\nWarning: {w}" for w in warnings)

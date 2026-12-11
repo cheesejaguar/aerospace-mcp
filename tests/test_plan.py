@@ -292,21 +292,32 @@ class TestOpenAPEstimates:
 
         Regression: the cruise speed came from OpenAP's default-altitude
         cruise() segment, so every cruise altitude reported ~447 kt.
+
+        Below the CAS/Mach crossover (~30,500 ft for the A359) the aircraft
+        is CAS-limited: Mach 0.85 at 25,000 ft would be 512 KTAS = 360 KCAS,
+        above VMO, so cruise is flown at the climb schedule's CAS instead.
         """
         from aerospace_mcp.core import _openap_aero
 
         aero = _openap_aero()
         fgen = core._cached_model(core._openap("FlightGenerator"), "A359")
         mach = fgen.wrap.cruise_mach()["default"]
+        climb_cas = fgen.wrap.climb_const_vcas()["default"]  # m/s
 
         low, _ = estimates_openap("A359", 25000, None, 9000.0)
         high, _ = estimates_openap("A359", 35000, None, 9000.0)
 
-        for est, alt_ft in ((low, 25000), (high, 35000)):
-            expected = mach * aero.vsound(alt_ft * aero.ft) / aero.kts
-            assert est["cruise"]["avg_gs_kts"] == pytest.approx(expected, rel=1e-9)
-        # Speed of sound falls with altitude in the troposphere.
-        assert low["cruise"]["avg_gs_kts"] > high["cruise"]["avg_gs_kts"]
+        expected_high = mach * aero.vsound(35000 * aero.ft) / aero.kts
+        assert high["cruise"]["avg_gs_kts"] == pytest.approx(expected_high, rel=1e-9)
+        assert high["assumptions"]["cruise_speed_schedule"] == "cruise_mach"
+
+        expected_low = aero.cas2tas(climb_cas, 25000 * aero.ft) / aero.kts
+        assert low["cruise"]["avg_gs_kts"] == pytest.approx(expected_low, rel=5e-3)
+        assert low["assumptions"]["cruise_speed_schedule"] == "climb_cas"
+        assert low["assumptions"]["top_of_climb_ft"] == 25000
+        # The climb to 25,000 ft is shorter than the climb to 35,000 ft (it
+        # used to be the same crossover-altitude climb for every low level).
+        assert low["climb"]["time_min"] < 0.8 * high["climb"]["time_min"]
 
     @pytest.mark.unit
     def test_non_positive_mass_rejected(self):

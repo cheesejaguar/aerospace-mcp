@@ -225,6 +225,33 @@ def clamp(value: float, min_val: float, max_val: float) -> float:
 # ===========================================================================
 
 
+#: Assumed specific impulse of the thruster (s).
+DEFAULT_ISP_S = 300.0
+
+#: Quadratic penalty weights, per squared unit of violation. They are the
+#: effective weights on the cost: 1e-3 per N^2 of thrust above the limit
+#: (and per (m/s)^2 of delta-V above the budget), 10 per (m/s^2)^2 of
+#: acceleration above the limit, 1e-9 per m^2 below the minimum altitude and
+#: 1e-3 per s^2 outside the time bounds.
+PENALTY_WEIGHT_THRUST = 1e-3
+PENALTY_WEIGHT_DELTA_V = 1e-3
+PENALTY_WEIGHT_ACCELERATION = 10.0
+PENALTY_WEIGHT_ALTITUDE = 1e-9
+PENALTY_WEIGHT_TIME = 1e-3
+
+
+def _thrust_magnitude(waypoint: TrajectoryWaypoint) -> float:
+    """Thrust magnitude at a waypoint (0 when no thrust is given)."""
+    return vector_magnitude(waypoint.thrust_n) if waypoint.thrust_n else 0.0
+
+
+def _thrust_acceleration(waypoint: TrajectoryWaypoint) -> float:
+    """Thrust acceleration |F| / m at a waypoint (0 for a massless waypoint)."""
+    if waypoint.mass_kg <= 0:
+        return 0.0
+    return _thrust_magnitude(waypoint) / waypoint.mass_kg
+
+
 def evaluate_trajectory_cost(
     trajectory: list[TrajectoryWaypoint],
     objective: OptimizationObjective,
@@ -232,21 +259,19 @@ def evaluate_trajectory_cost(
 ) -> float:
     """Evaluate the augmented cost function for a candidate trajectory.
 
-    The total cost is the sum of the objective function value and a
-    quadratic penalty for constraint violations::
+    The total cost is the sum of the objective function value and
+    quadratic penalties for constraint violations::
 
-        J = J_objective + lambda * sum(max(0, g_i(x))^2)
+        J = J_objective + sum(w_i * max(0, g_i(x))^2)
 
-    where *g_i* are the inequality constraint functions and *lambda* is
-    a large penalty weight (1000).
+    where *g_i* are the inequality constraint functions (thrust and
+    acceleration at every waypoint, minimum altitude at every waypoint,
+    total delta-V, first/last time inside ``time_bounds_s``) and *w_i* the
+    ``PENALTY_WEIGHT_*`` constants.
 
-    Fuel consumption is approximated using the Tsiolkovsky rocket
-    equation linearized for small burns::
-
-        dm = F * dt / (Isp * g0)
-
-    where F is thrust magnitude, dt is the time step, Isp is the
-    assumed specific impulse (300 s), and g0 = 9.80665 m/s^2.
+    Delta-V and fuel are integrated over each segment with the trapezoid
+    rule on the waypoint thrust (see :func:`trajectory_delta_v_and_fuel`),
+    so the thrust at every waypoint, including the first, is costed.
 
     Args:
         trajectory: List of trajectory waypoints (at least 2 required).
@@ -260,48 +285,48 @@ def evaluate_trajectory_cost(
     if not trajectory or len(trajectory) < 2:
         return float("inf")
 
-    cost = 0.0
-    penalty = 0.0
-
-    # Accumulate delta-V and fuel consumption along trajectory segments
-    total_delta_v = 0.0
-    total_fuel = 0.0
-
     for i in range(1, len(trajectory)):
-        dt = trajectory[i].time_s - trajectory[i - 1].time_s
-        if dt <= 0:
+        if trajectory[i].time_s - trajectory[i - 1].time_s <= 0:
             return float("inf")  # Non-causal time ordering
 
-        # Thrust-based delta-V: dv = (F / m) * dt
-        if trajectory[i].thrust_n:
-            thrust_mag = vector_magnitude(trajectory[i].thrust_n)
-            if trajectory[i].mass_kg > 0:
-                accel = thrust_mag / trajectory[i].mass_kg
-                dv = accel * dt
-                total_delta_v += dv
+    total_delta_v, total_fuel = trajectory_delta_v_and_fuel(trajectory)
 
-                # Fuel consumption from Tsiolkovsky approximation:
-                # dm = F * dt / (Isp * g0)
-                if thrust_mag > 0:
-                    isp = 300.0  # Assumed specific impulse (s)
-                    dm = thrust_mag * dt / (isp * 9.80665)
-                    total_fuel += dm
+    penalty = 0.0
+    for waypoint in trajectory:
+        # Thrust magnitude limit
+        thrust_mag = _thrust_magnitude(waypoint)
+        if thrust_mag > constraints.max_thrust_n:
+            penalty += (
+                PENALTY_WEIGHT_THRUST * (thrust_mag - constraints.max_thrust_n) ** 2
+            )
 
-        # Quadratic penalty for thrust magnitude constraint violation
-        if trajectory[i].thrust_n:
-            thrust_mag = vector_magnitude(trajectory[i].thrust_n)
-            if thrust_mag > constraints.max_thrust_n:
-                penalty += (thrust_mag - constraints.max_thrust_n) ** 2 * 1e-6
+        # Thrust acceleration limit
+        accel = _thrust_acceleration(waypoint)
+        if accel > constraints.max_acceleration_ms2:
+            penalty += (
+                PENALTY_WEIGHT_ACCELERATION
+                * (accel - constraints.max_acceleration_ms2) ** 2
+            )
 
-        # Quadratic penalty for minimum altitude constraint violation
-        pos_mag = vector_magnitude(trajectory[i].position_m)
-        altitude = pos_mag - 6.378137e6  # Subtract Earth equatorial radius (m)
+        # Minimum altitude above the Earth's equatorial radius
+        altitude = vector_magnitude(waypoint.position_m) - 6.378137e6
         if altitude < constraints.min_altitude_m:
-            penalty += (constraints.min_altitude_m - altitude) ** 2 * 1e-12
+            penalty += (
+                PENALTY_WEIGHT_ALTITUDE * (constraints.min_altitude_m - altitude) ** 2
+            )
 
-    # Quadratic penalty for total delta-V budget exceedance
+    # Total delta-V budget
     if total_delta_v > constraints.max_delta_v_ms:
-        penalty += (total_delta_v - constraints.max_delta_v_ms) ** 2 * 1e-6
+        penalty += (
+            PENALTY_WEIGHT_DELTA_V * (total_delta_v - constraints.max_delta_v_ms) ** 2
+        )
+
+    # The trajectory must start and end inside the allowed time window
+    earliest, latest = constraints.time_bounds_s
+    if trajectory[0].time_s < earliest:
+        penalty += PENALTY_WEIGHT_TIME * (earliest - trajectory[0].time_s) ** 2
+    if trajectory[-1].time_s > latest:
+        penalty += PENALTY_WEIGHT_TIME * (trajectory[-1].time_s - latest) ** 2
 
     # Compute objective function value based on selected type
     if objective.type == "minimize_fuel":
@@ -317,20 +342,25 @@ def evaluate_trajectory_cost(
     else:
         cost = total_delta_v  # Default: minimize delta-V
 
-    # Augmented Lagrangian-style penalty: high weight to enforce feasibility
-    cost += penalty * 1000
-
-    return cost
+    return cost + penalty
 
 
 def trajectory_delta_v_and_fuel(
-    trajectory: list[TrajectoryWaypoint], isp_s: float = 300.0
+    trajectory: list[TrajectoryWaypoint], isp_s: float = DEFAULT_ISP_S
 ) -> tuple[float, float]:
     """Total thrust delta-V and fuel mass of a trajectory.
 
-    Uses the same per-segment model as :func:`evaluate_trajectory_cost`:
-    the thrust at waypoint *i* acts over the segment (i-1, i), giving
-    ``dv = |F| / m * dt`` and ``dm = |F| * dt / (Isp * g0)``.
+    Thrust is taken to vary linearly between waypoints, so each segment
+    contributes (trapezoid rule)::
+
+        dv = (|F_a| / m_a + |F_b| / m_b) / 2 * dt
+        dm = (|F_a| + |F_b|) / 2 * dt / (Isp * g0)
+
+    (``dm`` is the mass-flow definition ``mdot = F / (Isp g0)``.) Every
+    waypoint's thrust therefore counts, the first one included: a rule that
+    assigns each waypoint's thrust to the segment before it leaves the
+    first waypoint's thrust free, and an optimizer then parks arbitrary
+    thrust there.
 
     Args:
         trajectory: Trajectory waypoints.
@@ -342,13 +372,17 @@ def trajectory_delta_v_and_fuel(
     delta_v_total = 0.0
     fuel_mass = 0.0
     for i in range(1, len(trajectory)):
-        if trajectory[i].thrust_n:
-            thrust_mag = vector_magnitude(trajectory[i].thrust_n)
-            dt = trajectory[i].time_s - trajectory[i - 1].time_s
-            if trajectory[i].mass_kg > 0:
-                delta_v_total += thrust_mag / trajectory[i].mass_kg * dt
-                if thrust_mag > 0:
-                    fuel_mass += thrust_mag * dt / (isp_s * 9.80665)
+        before, after = trajectory[i - 1], trajectory[i]
+        dt = after.time_s - before.time_s
+        delta_v_total += (
+            0.5 * (_thrust_acceleration(before) + _thrust_acceleration(after)) * dt
+        )
+        fuel_mass += (
+            0.5
+            * (_thrust_magnitude(before) + _thrust_magnitude(after))
+            * dt
+            / (isp_s * 9.80665)
+        )
     return delta_v_total, fuel_mass
 
 
@@ -389,15 +423,26 @@ class GeneticAlgorithm:
         self.fitness_scores = []
         self.rng = rng if rng is not None else random
 
-    def _random_thrust(self, max_thrust_n: float) -> list[float]:
-        """Random thrust vector; in-plane magnitude uniform in [0, max_thrust_n]."""
-        thrust_mag = self.rng.uniform(0, max_thrust_n)
-        thrust_dir = self.rng.uniform(0, 2 * math.pi)
+    def _thrust_vector(self, thrust_mag: float) -> list[float]:
+        """Vector of magnitude exactly ``thrust_mag`` in a random direction.
+
+        The direction has a uniform in-plane heading and an out-of-plane
+        component of up to half the in-plane one. It is normalized before
+        scaling: adding the out-of-plane part to a vector that already had
+        the full magnitude produced thrusts up to 12% above the limit.
+        """
+        heading = self.rng.uniform(0, 2 * math.pi)
+        out_of_plane = self.rng.uniform(-0.5, 0.5)
+        norm = math.sqrt(1.0 + out_of_plane**2)
         return [
-            thrust_mag * math.cos(thrust_dir),
-            thrust_mag * math.sin(thrust_dir),
-            self.rng.uniform(-thrust_mag / 2, thrust_mag / 2),
+            thrust_mag * math.cos(heading) / norm,
+            thrust_mag * math.sin(heading) / norm,
+            thrust_mag * out_of_plane / norm,
         ]
+
+    def _random_thrust(self, max_thrust_n: float) -> list[float]:
+        """Random thrust vector; magnitude uniform in [0, max_thrust_n]."""
+        return self._thrust_vector(self.rng.uniform(0, max_thrust_n))
 
     def random_trajectory(
         self,
@@ -530,12 +575,7 @@ class GeneticAlgorithm:
                 thrust_mag *= self.rng.uniform(0.8, 1.2)
                 thrust_mag = clamp(thrust_mag, 0, constraints.max_thrust_n)
 
-                thrust_dir = self.rng.uniform(0, 2 * math.pi)
-                new_thrust = [
-                    thrust_mag * math.cos(thrust_dir),
-                    thrust_mag * math.sin(thrust_dir),
-                    self.rng.uniform(-thrust_mag / 2, thrust_mag / 2),
-                ]
+                new_thrust = self._thrust_vector(thrust_mag)
 
                 # Keep every other field (including acceleration_ms2)
                 mutated.append(dataclasses.replace(waypoint, thrust_n=new_thrust))
@@ -624,7 +664,7 @@ class GeneticAlgorithm:
                 generations_without_improvement += 1
 
             # Check convergence
-            if generations_without_improvement > self.STAGNATION_LIMIT:
+            if generations_without_improvement >= self.STAGNATION_LIMIT:
                 converged = True
                 break
 
@@ -1284,8 +1324,10 @@ def _result_to_dict(
             "notes": [
                 "Only thrust vectors are optimised; waypoint times, positions, "
                 "velocities and masses are kept from the input trajectory",
-                "Cost = objective + 1000 x quadratic constraint penalties; "
-                "fuel uses Isp = 300 s",
+                "Cost = objective + quadratic constraint penalties (thrust, "
+                "acceleration and altitude at every waypoint, total delta-V, "
+                "time bounds); delta-V and fuel use the trapezoid rule over "
+                "waypoint thrust with Isp = 300 s",
             ],
         }
     )

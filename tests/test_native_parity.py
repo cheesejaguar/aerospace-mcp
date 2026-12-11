@@ -43,6 +43,24 @@ Fixes that break parity with the legacy reference, and why:
   a line search on the normalized objective.
 * Projected gradient descent divided one-sided differences at a bound by
   ``2h`` instead of ``h`` (``gradient_descent`` is not in the reference).
+* Launch pad (``rust/src/rocket.rs``). The legacy loop let a vehicle whose
+  thrust was below its weight fall through the ground on the first step,
+  which ended the flight; any motor curve starting at zero thrust returned
+  an all-zero trajectory. The vehicle now waits on the pad until thrust
+  exceeds weight. The unpowered reference trajectories are still a single
+  sample at rest, but that sample's acceleration is 0 (held by the pad)
+  instead of the legacy free-fall ``g``.
+* Burnout detection (same file) used a fixed 100 N "thrusting" threshold,
+  so motors below 100 N reported burnout at the last sample. It is now
+  relative to the trajectory's peak thrust. None of the reference
+  geometries has a sample between zero and 100 N, so their burnout is
+  unchanged.
+* Ground-track longitude (``rust/src/orbit.rs``) ignored Greenwich sidereal
+  time, so it was measured from the inertial x-axis at the first sample and
+  not from Greenwich. The reference track is compared with ``gmst0 = 0``
+  (the legacy convention) through the native kernel; the epoch-aware
+  wrapper is checked against an independent GMST in
+  ``tests/test_integrations_orbits.py``.
 
 Together these move the legacy rockets' apogees by -1.7% to -4.2%
 (``small_vertical`` and ``heavy``; the legacy sim over-delivered impulse and
@@ -290,6 +308,10 @@ def test_unpowered_trajectory_parity(case):
 
     assert len(trajectory) == case["n_points"]
     for index, expected in case["samples"].items():
+        # The pad now carries a vehicle that is not thrusting (see the
+        # module docstring): at rest its acceleration is 0, not free fall.
+        assert expected["altitude_m"] == 0.0 and expected["velocity_ms"] == 0.0
+        expected = {**expected, "acceleration_ms2": 0.0}
         assert asdict(trajectory[int(index)]) == approx(expected)
     assert asdict(R.analyze_rocket_performance(trajectory)) == approx(
         case["performance"]
@@ -379,10 +401,17 @@ def test_ground_track_parity():
     ]
     track = O.calculate_ground_track(states, ref["time_step_s"])
     assert len(track) == len(ref["track"])
+    # The legacy track measured longitude from the inertial x-axis at the
+    # first state (GMST = 0); it is now geographic, i.e. shifted west by
+    # the Greenwich sidereal angle at the first state's epoch.
+    gmst_deg = math.degrees(O._gmst_at("2026-01-01"))
+    assert gmst_deg == pytest.approx(100.6608, abs=1e-3)
     for point, expected in zip(track, ref["track"], strict=True):
         assert point.latitude_deg == approx(expected["latitude_deg"])
         assert point.altitude_m == approx(expected["altitude_m"])
-        dlon = (point.longitude_deg - expected["longitude_deg"] + 180) % 360 - 180
+        dlon = (
+            point.longitude_deg + gmst_deg - expected["longitude_deg"] + 180
+        ) % 360 - 180
         assert abs(dlon) < 1e-9
 
 

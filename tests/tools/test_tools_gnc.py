@@ -451,9 +451,8 @@ class TestLQRKnownAnswers:
         assert (
             abs(data["lqr_solution"]["gain_matrix_K"][0][0] - (1 + math.sqrt(2))) < 1e-6
         )
-        assert data["stability_analysis"]["closed_loop_eigenvalues"] == [
-            [round(-math.sqrt(2), 6), 0.0]
-        ]
+        (pole,) = data["stability_analysis"]["closed_loop_eigenvalues"]
+        assert pole == pytest.approx([-math.sqrt(2), 0.0], abs=1e-9)
 
     def test_three_state_chain(self):
         """Triple integrator works without python-control (was rejected)."""

@@ -44,6 +44,17 @@ MU_BODIES = {
     "jupiter": 1.26686534e17,  # m^3/s^2 -- Jupiter
 }
 
+# Mean equatorial radii (m), for reporting altitudes above the central body
+# (IAU 2015 nominal values / NASA planetary fact sheets).
+RADIUS_BODIES = {
+    "earth": 6378137.0,
+    "sun": 6.957e8,
+    "moon": 1.7374e6,
+    "mars": 3.3962e6,
+    "venus": 6.0518e6,
+    "jupiter": 7.1492e7,
+}
+
 # Sampling limits for propagate_orbit_j2 / calculate_ground_track output:
 # a week at 10 s steps is 60k states (17 MB of JSON, millions of tokens), so
 # these tools return evenly spaced samples instead of every state.
@@ -104,17 +115,49 @@ def lambert_problem_solver(
         tof_s: Time of flight in seconds
         direction: Transfer direction - "prograde" or "retrograde"
         num_revolutions: Number of complete revolutions (default 0 for short path)
-        central_body: Central body name for gravitational parameter
+        central_body: Central body, one of earth, sun, moon, mars, venus,
+            jupiter (case-insensitive); sets the gravitational parameter
+            and the radius the reported altitudes are measured from. Any
+            other name is an error.
 
     Returns:
         JSON string with transfer orbit velocities, orbital elements,
-        transfer angle, and timing information.
+        transfer angle, and timing information. ``r1_altitude_km`` /
+        ``r2_altitude_km`` are heights above the central body's equatorial
+        radius. Exactly collinear positions (0 or 180 degree transfers)
+        have no unique plane and are rejected.
 
     Raises:
         No exceptions are raised directly; errors are returned as JSON strings.
     """
     try:
-        mu = MU_BODIES.get(central_body.lower(), MU_EARTH)
+        body = str(central_body).strip().lower()
+        if body not in MU_BODIES:
+            # Falling back to Earth here used to return the Earth solution
+            # labelled with whatever body was asked for.
+            return json.dumps(
+                {
+                    "success": False,
+                    "error": (
+                        f"Unknown central_body {central_body!r}; supported: "
+                        + ", ".join(sorted(MU_BODIES))
+                    ),
+                },
+                indent=2,
+            )
+        if direction not in ("prograde", "retrograde"):
+            return json.dumps(
+                {
+                    "success": False,
+                    "error": (
+                        f"Unknown direction {direction!r}; use 'prograde' or "
+                        "'retrograde'"
+                    ),
+                },
+                indent=2,
+            )
+        mu = MU_BODIES[body]
+        body_radius_m = RADIUS_BODIES[body]
 
         from ..integrations.orbits import solve_lambert
 
@@ -217,8 +260,9 @@ def lambert_problem_solver(
             "positions": {
                 "r1_magnitude_m": round(r1_mag, 0),
                 "r2_magnitude_m": round(r2_mag, 0),
-                "r1_altitude_km": round((r1_mag - 6378137) / 1000, 1),
-                "r2_altitude_km": round((r2_mag - 6378137) / 1000, 1),
+                "r1_altitude_km": round((r1_mag - body_radius_m) / 1000, 1),
+                "r2_altitude_km": round((r2_mag - body_radius_m) / 1000, 1),
+                "body_radius_m": body_radius_m,
             },
             "central_body": central_body,
             "mu_m3_s2": mu,
@@ -449,9 +493,17 @@ def calculate_ground_track(
 ) -> str:
     """Calculate ground track from orbital state vectors.
 
+    Longitude is geographic (east of Greenwich, -180 to 180): the Greenwich
+    sidereal angle at ``epoch_utc`` (IAU-1982 GMST) and the Earth's rotation
+    since then are removed from the right ascension, so the epoch decides
+    where over the Earth the track lies. Latitude is geocentric and altitude
+    is height above the equatorial radius (spherical Earth: up to 0.2 deg
+    and 21 km from WGS-84 geodetic values).
+
     Args:
         orbital_state: Orbital state: a state vector (``position_m``,
-            ``velocity_ms``, optional ``epoch_utc``) or classical elements
+            ``velocity_ms``, optional ``epoch_utc``) or classical elements.
+            ``epoch_utc`` defaults to J2000 (2000-01-01T12:00:00).
         duration_s: Duration for ground track calculation in seconds
         time_step_s: Time step for ground track points in seconds
         max_points: Maximum number of ground track points to return (2-5000,
@@ -543,6 +595,14 @@ def orbital_rendezvous_planning(
 ) -> str:
     """Plan orbital rendezvous maneuvers between two spacecraft.
 
+    The plan is the classical impulsive sequence for Earth orbits:
+    circularize an eccentric chaser at apoapsis; wait until the target leads
+    by the Hohmann lead angle (pi - n_target * t_transfer); Hohmann transfer
+    to the target radius; then a plane change of the angle between the two
+    orbit planes (inclination and RAAN), dv = 2 v sin(theta/2), at the
+    higher radius. Orbits of equal radius use a phasing orbit instead. The
+    target is treated as circular and motion is two-body.
+
     Args:
         chaser_elements: Chaser spacecraft orbital elements
         target_elements: Target spacecraft orbital elements
@@ -550,7 +610,12 @@ def orbital_rendezvous_planning(
             (currently unused)
 
     Returns:
-        JSON string with rendezvous plan including maneuver sequence and delta-V.
+        JSON string with the rendezvous plan: ``phase_angle_deg`` (how far
+        the target leads the chaser in the direction of motion, 0-360),
+        ``required_lead_angle_deg``, ``phasing_time_s`` (wait before the
+        transfer; null when nothing drifts), ``transfer_time_s``,
+        ``time_to_rendezvous_s``, ``plane_change_angle_deg``, the maneuver
+        list with each burn's delta-V and ``total_delta_v_ms``.
 
     Raises:
         No exceptions are raised directly; errors are returned as formatted strings.

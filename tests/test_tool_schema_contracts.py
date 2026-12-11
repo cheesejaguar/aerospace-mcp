@@ -121,8 +121,6 @@ STALE_METADATA_PARAMETERS = {
     "get_aircraft_performance",
     "wind_model_simple",
     "wing_vlm_analysis",
-    "airfoil_polar_analysis",
-    "calculate_stability_derivatives",
     "get_airfoil_database",
     "propeller_bemt_analysis",
     "uav_energy_estimate",
@@ -144,13 +142,15 @@ def _metadata_cases():
         pytest.param(
             tool,
             id=tool.name,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="TOOL_REGISTRY search metadata lists parameters the "
-                "tool does not accept",
-            )
-            if tool.name in STALE_METADATA_PARAMETERS
-            else (),
+            marks=(
+                pytest.mark.xfail(
+                    strict=True,
+                    reason="TOOL_REGISTRY search metadata lists parameters the "
+                    "tool does not accept",
+                )
+                if tool.name in STALE_METADATA_PARAMETERS
+                else ()
+            ),
         )
         for tool in TOOL_REGISTRY
     ]

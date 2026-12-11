@@ -85,7 +85,20 @@ def test_orbits_rendezvous_different_altitudes():
     out = json.loads(orbital_rendezvous_planning(CIRCULAR, target))
     assert out["phasing_time_s"] > 0
     assert out["altitude_difference_m"] == pytest.approx(1.0e5)
-    assert [m["type"] for m in out["maneuvers"]] == ["altitude_adjustment"]
+    assert [m["type"] for m in out["maneuvers"]] == [
+        "hohmann_departure",
+        "hohmann_arrival",
+    ]
+    # Hohmann delta-V between 7000 and 7100 km (it used to be a fixed 50 m/s).
+    mu, r1, r2 = 3.986004418e14, 7.0e6, 7.1e6
+    a = (r1 + r2) / 2
+    dv = (math.sqrt(mu * (2 / r1 - 1 / a)) - math.sqrt(mu / r1)) + (
+        math.sqrt(mu / r2) - math.sqrt(mu * (2 / r2 - 1 / a))
+    )
+    assert out["total_delta_v_ms"] == pytest.approx(dv, rel=1e-9)
+    assert out["time_to_rendezvous_s"] == pytest.approx(
+        out["phasing_time_s"] + math.pi * math.sqrt(a**3 / mu)
+    )
 
 
 CIRCULAR = {

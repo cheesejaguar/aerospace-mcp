@@ -244,15 +244,24 @@ def rocket_3dof_trajectory(
     above the table (see ``ATMOSPHERE_TABLE_TOP_M``). Integration runs
     natively; see ``rust/src/rocket.rs``.
 
+    The vehicle stays on the pad (zero velocity and acceleration) until
+    thrust exceeds weight, so thrust curves that ramp up from zero work;
+    propellant burned while waiting is still consumed. Gravity is constant
+    (g0), which under-predicts apogee by a few percent above ~100 km.
+
     Args:
         geometry: Rocket geometry and mass properties.
         dt_s: Integration time step in seconds.
-        max_time_s: Maximum simulation duration in seconds.
+        max_time_s: Maximum simulation duration in seconds. A flight still
+            climbing at this time is cut off: its highest point is then not
+            the apogee (:func:`simulate_rocket` reports this through
+            ``trajectory.apogee_reached()``).
         launch_angle_deg: Launch elevation angle from horizontal (degrees).
             90 degrees = vertical launch.
 
     Returns:
-        List of trajectory points from launch to apogee (or ground impact).
+        List of trajectory points from launch to just past apogee (or to
+        ``max_time_s``).
 
     Raises:
         ValueError: If the time step or duration is out of bounds, the
@@ -271,6 +280,7 @@ def simulate_rocket(
     dt_s: float = 0.1,
     max_time_s: float = 300.0,
     launch_angle_deg: float = 90.0,
+    run_to_impact: bool = False,
 ) -> tuple[RocketPerformance, "_native.RocketTrajectory"]:
     """Simulate and analyze in one native call, without per-point objects.
 
@@ -279,17 +289,30 @@ def simulate_rocket(
     ``RocketTrajectoryPoint`` per step dominates the cost of small time
     steps (22 000 points at ``dt_s=0.001``).
 
+    Args:
+        run_to_impact: Keep integrating past apogee until the vehicle is
+            back at launch altitude, so ``trajectory.downrange_m()`` is the
+            impact point. By default the trajectory ends just after apogee.
+
     Returns:
         ``(performance, trajectory)``; ``trajectory`` supports ``len()``,
         indexing (negative indices count from the end) yielding tuples in
         ``RocketTrajectoryPoint`` field order, and ``points()`` for all of
-        them.
+        them. It also reports how the flight ended: ``lifted_off()``,
+        ``apogee_reached()`` (False when ``max_time_s`` cut the climb off, so
+        ``max_altitude_m`` is only the altitude at the cut-off),
+        ``landed()`` and ``downrange_m()``.
 
     Raises:
         ValueError: As :func:`rocket_3dof_trajectory`.
     """
     trajectory = _native.simulate_rocket(
-        geometry, _native_atmosphere(), dt_s, max_time_s, launch_angle_deg
+        geometry,
+        _native_atmosphere(),
+        dt_s,
+        max_time_s,
+        launch_angle_deg,
+        run_to_impact,
     )
     return RocketPerformance(*trajectory.performance()), trajectory
 

@@ -75,8 +75,17 @@ def test_optimize_launch_angle_success():
     assert out["optimal_objective"] == out["performance"]["max_altitude_m"]
     assert "note" not in out
 
-    ranged = json.loads(optimize_launch_angle(GEOMETRY, None, "range", (80.0, 90.0)))
-    assert "not modelled" in ranged["note"]
+    # Range is the downrange distance at impact; with thrust vertical after
+    # the 5 s guided phase it grows as the launch is tilted, so the optimum
+    # is at the lower bound (it used to be a constant-zero objective that
+    # drifted to the upper bound, the angle with the least range).
+    ranged = json.loads(optimize_launch_angle(GEOMETRY, 1.0, "range", (80.0, 90.0)))
+    assert ranged["optimal_launch_angle_deg"] == pytest.approx(80.0, abs=0.1)
+    assert ranged["optimal_range_m"] == ranged["optimal_objective"] > 100.0
+    assert ranged["target_range_reachable"] is True
+    steep = json.loads(optimize_launch_angle(GEOMETRY, None, "range", (88.0, 90.0)))
+    assert steep["optimal_range_m"] < ranged["optimal_range_m"]
+    assert "target_range_m" not in steep
 
 
 def test_rockets_invalid_input_errors():

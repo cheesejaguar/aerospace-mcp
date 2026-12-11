@@ -119,7 +119,8 @@ def test_ground_track_uses_the_shortened_final_step():
     assert states[-1].epoch_utc == "2026-01-01T00:01:40+00:00"
     track = O.calculate_ground_track(states, 30.0)
     x, y, _ = states[-1].position_m
-    expected = math.degrees(math.atan2(y, x) - O.OMEGA_EARTH * 100.0)
+    gmst = O._gmst_at("2026-01-01T00:00:00Z")  # Greenwich sidereal angle at t = 0
+    expected = math.degrees(math.atan2(y, x) - gmst - O.OMEGA_EARTH * 100.0)
     assert track[-1].longitude_deg == pytest.approx(expected, abs=1e-9)
 
 
@@ -161,7 +162,11 @@ def _constant_thrust_performance(geometry, burn_time_s, impulse):
     constant = R.RocketGeometry(
         **{**geometry.__dict__, "thrust_curve": [[0.0, thrust], [burn_time_s, thrust]]}
     )
-    return R.analyze_rocket_performance(R.rocket_3dof_trajectory(constant))
+    # Same time limit as the optimizer, so both report the apogee (the
+    # 765 kN s case is still climbing at the trajectory default of 300 s).
+    return R.analyze_rocket_performance(
+        R.rocket_3dof_trajectory(constant, max_time_s=T.OPTIMIZER_MAX_TIME_S)
+    )
 
 
 @pytest.mark.parametrize("case", PROFILE_CASES, ids=lambda c: f"{c[4]}s-{c[5]}Ns")

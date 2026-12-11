@@ -179,6 +179,30 @@ pub struct SimOptions {
     pub dt_s: f64,
     pub max_time_s: f64,
     pub launch_angle_deg: f64,
+    /// Keep integrating past apogee until the vehicle is back at launch
+    /// altitude (needed for downrange distance). Off by default: the
+    /// trajectory then ends just after apogee.
+    pub run_to_impact: bool,
+}
+
+/// Longest flight the simulator accepts (`max_time_s` upper limit).
+pub const MAX_SIM_TIME_S: f64 = 3600.0;
+
+/// How a simulation ended, plus quantities that are not part of the samples.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SimSummary {
+    /// Thrust exceeded weight at some point, so the vehicle left the pad.
+    pub lifted_off: bool,
+    /// The vehicle started descending before the simulation stopped. False
+    /// when `max_time_s` cut the flight off while it was still climbing (the
+    /// reported maximum altitude is then only the altitude at the cut-off)
+    /// and when the vehicle never lifted off.
+    pub apogee_reached: bool,
+    /// With `run_to_impact`: the vehicle came back to launch altitude.
+    pub landed: bool,
+    /// Horizontal distance travelled (m): at the last step, or interpolated
+    /// to launch altitude when `landed`.
+    pub downrange_m: f64,
 }
 
 impl Default for SimOptions {
@@ -187,6 +211,7 @@ impl Default for SimOptions {
             dt_s: 0.1,
             max_time_s: 300.0,
             launch_angle_deg: 90.0,
+            run_to_impact: false,
         }
     }
 }
@@ -360,7 +385,7 @@ pub fn validate(opts: &SimOptions) -> Result<(), SimError> {
     if !(0.001..=10.0).contains(&opts.dt_s) {
         return Err(SimError::TimeStep);
     }
-    if !(opts.max_time_s > 0.0 && opts.max_time_s <= 3600.0) {
+    if !(opts.max_time_s > 0.0 && opts.max_time_s <= MAX_SIM_TIME_S) {
         return Err(SimError::Duration);
     }
     if opts.max_time_s / opts.dt_s > 500_000.0 {
@@ -383,6 +408,17 @@ pub fn simulate(
     Ok(out)
 }
 
+/// Like [`simulate`], but also returns the [`SimSummary`].
+pub fn simulate_with_summary(
+    geometry: &Geometry,
+    atmosphere: &AtmosphereTable,
+    opts: &SimOptions,
+) -> Result<(Vec<TrajectoryPoint>, SimSummary), SimError> {
+    let mut out = Vec::new();
+    let summary = simulate_into(geometry, atmosphere, opts, &mut out)?;
+    Ok((out, summary))
+}
+
 /// Like [`simulate`], but reuses `out`'s allocation (it is cleared first).
 /// Optimizers call this in their inner loop.
 pub fn simulate_into(
@@ -390,7 +426,7 @@ pub fn simulate_into(
     atmosphere: &AtmosphereTable,
     opts: &SimOptions,
     out: &mut Vec<TrajectoryPoint>,
-) -> Result<(), SimError> {
+) -> Result<SimSummary, SimError> {
     validate(opts)?;
     geometry.validate()?;
     out.clear();
@@ -418,6 +454,9 @@ pub fn simulate_into(
     let profile = ThrustProfile::new(&geometry.thrust_curve);
     let total_impulse = profile.total_impulse();
     let mut impulse = 0.0_f64;
+
+    let mut summary = SimSummary::default();
+    let mut downrange = 0.0_f64;
 
     while time <= opts.max_time_s && altitude >= 0.0 {
         let next_time = time + dt;
@@ -453,6 +492,19 @@ pub fn simulate_into(
         let accel_vertical = thrust_accel_vertical - G0 + drag_accel_vertical;
         let accel_horizontal = thrust_accel_horizontal + drag_accel_horizontal;
 
+        // Launch-pad constraint: until thrust exceeds weight the pad (or
+        // rail) carries the vehicle, so it neither sinks nor slides. Motor
+        // curves usually start at zero thrust; without this the first step
+        // would put the vehicle below ground and end the flight. Propellant
+        // burned while waiting is still consumed.
+        let on_pad = !summary.lifted_off && accel_vertical <= 0.0;
+        let (accel_vertical, accel_horizontal) = if on_pad {
+            (0.0, 0.0)
+        } else {
+            summary.lifted_off = true;
+            (accel_vertical, accel_horizontal)
+        };
+
         out.push(TrajectoryPoint {
             time_s: time,
             altitude_m: altitude,
@@ -468,7 +520,10 @@ pub fn simulate_into(
         // Forward Euler (velocity first, then position with the new velocity).
         velocity_vertical += accel_vertical * dt;
         velocity_horizontal += accel_horizontal * dt;
+        let previous_altitude = altitude;
+        let previous_downrange = downrange;
         altitude += velocity_vertical * dt;
+        downrange += velocity_horizontal * dt;
 
         if total_impulse > 0.0 {
             let remaining = (1.0 - next_impulse / total_impulse).max(0.0);
@@ -478,13 +533,33 @@ pub fn simulate_into(
         impulse = next_impulse;
         time = next_time;
 
+        // The motor burned out without ever lifting the vehicle.
+        if on_pad && impulse >= total_impulse {
+            break;
+        }
+
+        if velocity_vertical < 0.0 {
+            summary.apogee_reached = true;
+        }
+        if altitude < 0.0 {
+            // Back at launch altitude: interpolate the downrange distance
+            // to the crossing instead of taking the overshot step.
+            summary.landed = true;
+            let fraction = previous_altitude / (previous_altitude - altitude);
+            downrange = previous_downrange + fraction * (downrange - previous_downrange);
+        }
         // Past apogee and descending.
-        if altitude > 0.0 && velocity_vertical < -1.0 {
+        if !opts.run_to_impact && altitude > 0.0 && velocity_vertical < -1.0 {
             break;
         }
     }
-    Ok(())
+    summary.downrange_m = downrange;
+    Ok(summary)
 }
+
+/// Thrust below this fraction of the trajectory's peak counts as "motor
+/// off" when locating burnout.
+pub const BURNOUT_THRUST_FRACTION: f64 = 1e-6;
 
 /// Extract apogee, max-Q, burnout and impulse metrics from a trajectory.
 pub fn analyze(trajectory: &[TrajectoryPoint]) -> Performance {
@@ -500,6 +575,12 @@ pub fn analyze(trajectory: &[TrajectoryPoint]) -> Performance {
     let mut max_q = first.dynamic_pressure_pa;
     let mut last_thrust_idx = None;
     let mut total_impulse = 0.0;
+    // "Thrusting" is relative to the motor's own peak, so a 5 N model-rocket
+    // motor and a 5 MN booster are both detected (a fixed threshold in
+    // newtons misses small motors altogether). The tiny floor ignores
+    // rounding residue where the curve is zero.
+    let peak_thrust = trajectory.iter().fold(0.0_f64, |m, p| m.max(p.thrust_n));
+    let thrust_floor = peak_thrust * BURNOUT_THRUST_FRACTION;
     for (i, p) in trajectory.iter().enumerate() {
         if p.altitude_m > trajectory[apogee_idx].altitude_m {
             apogee_idx = i;
@@ -507,7 +588,7 @@ pub fn analyze(trajectory: &[TrajectoryPoint]) -> Performance {
         max_velocity = max_velocity.max(p.velocity_ms);
         max_mach = max_mach.max(p.mach);
         max_q = max_q.max(p.dynamic_pressure_pa);
-        if p.thrust_n > 100.0 {
+        if peak_thrust > 0.0 && p.thrust_n > thrust_floor {
             last_thrust_idx = Some(i);
         }
         // A sample's thrust acts until the next sample, as in the Euler
@@ -591,6 +672,7 @@ pub(crate) mod tests {
             dt_s,
             max_time_s,
             launch_angle_deg: 90.0,
+            run_to_impact: false,
         };
         assert_eq!(simulate(&g, &atm, &bad(0.0, 10.0)), Err(SimError::TimeStep));
         assert_eq!(
@@ -718,6 +800,117 @@ pub(crate) mod tests {
         assert_eq!(traj.len(), 1);
         assert_eq!(analyze(&traj).max_altitude_m, 0.0);
         assert_eq!(analyze(&[]), Performance::default());
+    }
+
+    #[test]
+    fn stays_on_the_pad_until_thrust_exceeds_weight() {
+        // Motor curves start at zero thrust. The vehicle must wait on the
+        // pad during the ramp instead of sinking below ground and ending
+        // the flight after one step.
+        let atm = test_atmosphere();
+        let mut ramp = test_rocket();
+        ramp.thrust_curve = vec![(0.0, 0.0), (0.5, 3000.0), (6.0, 3000.0), (6.5, 0.0)];
+        let (traj, summary) = simulate_with_summary(&ramp, &atm, &SimOptions::default()).unwrap();
+        assert!(summary.lifted_off && summary.apogee_reached);
+        // Weight is 75 kg * g0 = 735 N, reached 0.12 s into the ramp, so the
+        // first sample is held and nothing ever goes below ground.
+        assert_eq!(traj[0].acceleration_ms2, 0.0);
+        assert_eq!(traj[1].altitude_m, 0.0);
+        assert!(traj.iter().all(|p| p.altitude_m >= 0.0));
+        let perf = analyze(&traj);
+        // The same motor without the ramp: the ramp only removes ~750 N s of
+        // 18 000, so the apogees agree within a few percent.
+        let mut step = test_rocket();
+        step.thrust_curve = vec![(0.0, 3000.0), (6.0, 3000.0), (6.5, 0.0)];
+        let reference = analyze(&simulate(&step, &atm, &SimOptions::default()).unwrap());
+        let ratio = perf.max_altitude_m / reference.max_altitude_m;
+        assert!((0.9..1.0).contains(&ratio), "ratio {ratio}");
+        // All of the curve's impulse is still delivered and accounted for.
+        assert!((perf.total_impulse_ns - 18_000.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_motor_too_weak_to_lift_off_never_leaves_the_pad() {
+        // Below even the dry weight (15 kg * g0 = 147 N): burning propellant
+        // on the pad makes the vehicle lighter, so a motor between the dry
+        // and the loaded weight would lift off late rather than never.
+        let mut weak = test_rocket();
+        weak.thrust_curve = vec![(0.0, 100.0), (6.0, 100.0), (6.1, 0.0)];
+        let (traj, summary) =
+            simulate_with_summary(&weak, &test_atmosphere(), &SimOptions::default()).unwrap();
+        assert!(!summary.lifted_off && !summary.apogee_reached);
+        assert!(
+            traj.iter()
+                .all(|p| p.altitude_m == 0.0 && p.velocity_ms == 0.0)
+        );
+        // It ends when the motor burns out, not after max_time_s.
+        assert!(traj.last().unwrap().time_s < 6.2 + 1e-9);
+        assert_eq!(analyze(&traj).max_altitude_m, 0.0);
+    }
+
+    #[test]
+    fn burnout_is_found_for_small_motors() {
+        // 60 N for 2 s: a fixed 100 N "thrusting" threshold never saw this
+        // motor and reported burnout at the last sample, after apogee.
+        let small = Geometry {
+            dry_mass_kg: 0.4,
+            propellant_mass_kg: 0.1,
+            diameter_m: 0.05,
+            cd: 0.5,
+            thrust_curve: vec![(0.0, 60.0), (2.0, 60.0), (2.05, 0.0)],
+        };
+        let traj = simulate(&small, &test_atmosphere(), &SimOptions::default()).unwrap();
+        let perf = analyze(&traj);
+        assert!(
+            (perf.burnout_time_s - 2.1).abs() < 1e-9,
+            "burnout at {}",
+            perf.burnout_time_s
+        );
+        assert!(perf.burnout_time_s < perf.apogee_time_s);
+        // Burnout is (within the tail-off step) where the vehicle is fastest.
+        assert!(perf.burnout_velocity_ms > 0.95 * perf.max_velocity_ms);
+    }
+
+    #[test]
+    fn a_flight_cut_off_while_climbing_is_flagged() {
+        let (g, atm) = (test_rocket(), test_atmosphere());
+        let short = SimOptions {
+            max_time_s: 5.0,
+            ..SimOptions::default()
+        };
+        let (_, summary) = simulate_with_summary(&g, &atm, &short).unwrap();
+        assert!(summary.lifted_off && !summary.apogee_reached);
+        let (_, summary) = simulate_with_summary(&g, &atm, &SimOptions::default()).unwrap();
+        assert!(summary.apogee_reached && !summary.landed);
+    }
+
+    #[test]
+    fn run_to_impact_integrates_downrange_to_the_ground() {
+        let (g, atm) = (test_rocket(), test_atmosphere());
+        let run = |angle: f64| {
+            let opts = SimOptions {
+                launch_angle_deg: angle,
+                max_time_s: MAX_SIM_TIME_S,
+                run_to_impact: true,
+                ..SimOptions::default()
+            };
+            simulate_with_summary(&g, &atm, &opts).unwrap()
+        };
+        let (traj, vertical) = run(90.0);
+        assert!(vertical.landed);
+        assert!(
+            vertical.downrange_m.abs() < 1e-6,
+            "{}",
+            vertical.downrange_m
+        );
+        // The trajectory now continues down to the ground.
+        assert!(traj.last().unwrap().altitude_m < 0.2 * analyze(&traj).max_altitude_m);
+        // Tilting the launch moves the impact point downrange, monotonically
+        // for this model (thrust is vertical after the guided phase).
+        let (d80, d60, d45) = (run(80.0).1, run(60.0).1, run(45.0).1);
+        assert!(d80.landed && d60.landed && d45.landed);
+        assert!(0.0 < d80.downrange_m && d80.downrange_m < d60.downrange_m);
+        assert!(d60.downrange_m < d45.downrange_m);
     }
 
     #[test]
