@@ -48,7 +48,7 @@ from aerospace_mcp.core import (
     PlanResponse,
 )
 
-app = FastAPI(title="Flight Planner API", version="0.1.0")
+app = FastAPI(title="Flight Planner API", version="0.2.0")
 
 # ----------------------------
 # CORS (explicit opt-in via CORS_ORIGINS env)

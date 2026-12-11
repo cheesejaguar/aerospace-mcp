@@ -123,14 +123,15 @@ def test_thrust_profile_and_porkchop_end_to_end():
         porkchop_plot_analysis(
             "Earth",
             "Mars",
-            ["2025-04-01T00:00:00Z", "2025-05-01T00:00:00Z"],
-            ["2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"],
+            ["2026-10-15T00:00:00Z", "2026-11-01T00:00:00Z"],
+            ["2027-08-15T00:00:00Z", "2027-09-01T00:00:00Z"],
             {"min_tof_days": 200, "max_tof_days": 400},
         )
     )
     assert len(grid["transfer_grid"]) == 4
-    # Earth-Mars Hohmann C3 is ~8.7 km^2/s^2 for circular coplanar orbits.
-    assert 8.0 < grid["optimal_transfer"]["c3_km2_s2"] < 15.0
+    # The late-2026 Earth-Mars window: C3 of 9-11 km^2/s^2 (the Hohmann
+    # value for circular coplanar orbits is ~8.7).
+    assert 8.5 < grid["optimal_transfer"]["c3_km2_s2"] < 11.0
 
 
 # ---------------------------------------------------------------------------
@@ -167,9 +168,12 @@ def _trajectory(thrust_n=(100.0, 0.0, 0.0), n=5, dt=100.0):
 
 
 def _fuel(trajectory):
-    """dm = |F| dt / (Isp g0) per segment (thrust of the segment's end point)."""
+    """dm = mean |F| dt / (Isp g0) per segment (trapezoid over waypoints)."""
     return sum(
-        math.dist(b["thrust_n"], [0, 0, 0]) * (b["time_s"] - a["time_s"]) / (ISP * G0)
+        0.5
+        * (math.dist(a["thrust_n"], [0, 0, 0]) + math.dist(b["thrust_n"], [0, 0, 0]))
+        * (b["time_s"] - a["time_s"])
+        / (ISP * G0)
         for a, b in zip(trajectory, trajectory[1:], strict=False)
     )
 
@@ -206,7 +210,7 @@ def test_optimizers_end_to_end_improve_fuel(tool_name):
 
 
 def test_ga_reports_stagnation_as_converged():
-    """Zero thrust is already optimal (cost 0): the GA stops after 21
+    """Zero thrust is already optimal (cost 0): the GA stops after 20
     generations without improvement and reports converged=True (the flag
     used to be inverted and iterations always equalled 'generations')."""
     from aerospace_mcp.tools import optimization as opt
@@ -219,7 +223,7 @@ def test_ga_reports_stagnation_as_converged():
     )
     assert result["optimal_cost"] == 0.0
     assert result["converged"] is True
-    assert result["iterations"] == 22
+    assert result["iterations"] == 21  # 1 improving + 20 stagnant
 
 
 def test_pso_runs_until_converged():

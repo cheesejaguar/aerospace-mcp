@@ -402,13 +402,23 @@ pub fn propagate(
 pub const MAX_GROUND_TRACK_POINTS: usize = 100_001;
 
 /// Sub-satellite `(latitude_deg, longitude_deg, altitude_m)` for inertial
-/// positions at `elapsed_s` seconds after the first sample, correcting
-/// longitude for Earth rotation (precession/nutation ignored) and a
-/// spherical Earth.
+/// positions at `elapsed_s` seconds after the first sample.
+///
+/// Geographic longitude is the right ascension minus the Greenwich sidereal
+/// angle, `lambda = alpha - (gmst0 + omega_E * t)` (Vallado, 4th ed., eq.
+/// 3-47 context), where `gmst0_rad` is the Greenwich Mean Sidereal Time at
+/// the first sample. With `gmst0_rad = 0` the longitudes are measured from
+/// the inertial x-axis at the first sample instead of from Greenwich.
+/// Precession/nutation are ignored and the Earth is a sphere (geocentric
+/// latitude, altitude above the equatorial radius).
 pub fn ground_track(
     positions: &[Vec3],
     elapsed_s: &[f64],
+    gmst0_rad: f64,
 ) -> Result<Vec<(f64, f64, f64)>, OrbitError> {
+    if !gmst0_rad.is_finite() {
+        return err("gmst0_rad must be finite");
+    }
     if positions.len() != elapsed_s.len() {
         return err("need one elapsed time per position");
     }
@@ -427,7 +437,7 @@ pub fn ground_track(
                 return err("position vector must be finite and non-zero");
             }
             let lat = (r_vec[2] / r).asin();
-            let lon = r_vec[1].atan2(r_vec[0]) - OMEGA_EARTH * t;
+            let lon = r_vec[1].atan2(r_vec[0]) - gmst0_rad - OMEGA_EARTH * t;
             // Wrap into [-pi, pi).
             let lon = (lon + PI).rem_euclid(2.0 * PI) - PI;
             Ok((rad_to_deg(lat), rad_to_deg(lon), r - R_EARTH))
@@ -614,6 +624,7 @@ mod tests {
         let pts = ground_track(
             &[[7e6, 0.0, 0.0], [-7e6, 1e-9, 0.0], [0.0, 0.0, 7e6]],
             &[0.0, 60.0, 120.0],
+            0.0,
         )
         .unwrap();
         for (lat, lon, _) in &pts {
@@ -621,10 +632,26 @@ mod tests {
             assert!((-180.0..180.0).contains(lon));
         }
         assert!((pts[2].0 - 90.0).abs() < 1e-12);
-        assert!(ground_track(&[[7e6, 0.0, 0.0]], &[]).is_err());
-        assert!(ground_track(&[[7e6, 0.0, 0.0]], &[f64::NAN]).is_err());
+        assert!(ground_track(&[[7e6, 0.0, 0.0]], &[], 0.0).is_err());
+        assert!(ground_track(&[[7e6, 0.0, 0.0]], &[f64::NAN], 0.0).is_err());
         // Huge times used to spin the Python while-loop normalization forever.
-        assert!(ground_track(&[[7e6, 0.0, 0.0]], &[1e300]).is_ok());
+        assert!(ground_track(&[[7e6, 0.0, 0.0]], &[1e300], 0.0).is_ok());
+    }
+
+    #[test]
+    fn ground_track_longitude_is_measured_from_greenwich() {
+        // A point on the inertial x-axis is at longitude -GMST: Greenwich
+        // has rotated GMST east of that axis.
+        let gmst = 100.0_f64.to_radians();
+        let pts = ground_track(&[[7e6, 0.0, 0.0], [7e6, 0.0, 0.0]], &[0.0, 3600.0], gmst).unwrap();
+        assert!((pts[0].1 + 100.0).abs() < 1e-9, "{}", pts[0].1);
+        let expected = -100.0 - (OMEGA_EARTH * 3600.0).to_degrees();
+        assert!((pts[1].1 - expected).abs() < 1e-9, "{}", pts[1].1);
+        // A point at right ascension == GMST is over the Greenwich meridian.
+        let on_meridian = [7e6 * gmst.cos(), 7e6 * gmst.sin(), 0.0];
+        let pts = ground_track(&[on_meridian], &[0.0], gmst).unwrap();
+        assert!(pts[0].1.abs() < 1e-9, "{}", pts[0].1);
+        assert!(ground_track(&[[7e6, 0.0, 0.0]], &[0.0], f64::NAN).is_err());
     }
 
     #[test]
@@ -641,7 +668,7 @@ mod tests {
         let positions: Vec<Vec3> = samples.iter().map(|s| s.1).collect();
         let times: Vec<f64> = samples.iter().map(|s| s.0).collect();
         assert_eq!(times, vec![0.0, 30.0, 60.0, 90.0, 100.0]);
-        let track = ground_track(&positions, &times).unwrap();
+        let track = ground_track(&positions, &times, 0.0).unwrap();
         let (_, last_lon, _) = track[4];
         let p = positions[4];
         let expected = (p[1].atan2(p[0]) - OMEGA_EARTH * 100.0).to_degrees();
@@ -652,7 +679,7 @@ mod tests {
         // A full-length propagation (100k steps + initial state) is accepted.
         let positions = vec![[7e6, 0.0, 0.0]; MAX_GROUND_TRACK_POINTS];
         let times = vec![0.0; MAX_GROUND_TRACK_POINTS];
-        assert!(ground_track(&positions, &times).is_ok());
+        assert!(ground_track(&positions, &times, 0.0).is_ok());
     }
 
     #[test]

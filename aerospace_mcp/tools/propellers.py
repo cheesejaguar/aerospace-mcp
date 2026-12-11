@@ -43,7 +43,8 @@ def propeller_bemt_analysis(
         BEMT iteratively solves for the inflow angle (phi) at each blade
         element by balancing:
         1. **Blade Element Theory**: Local lift and drag from 2D airfoil data
-           at the effective angle of attack (alpha = phi - pitch_angle).
+           at the effective angle of attack (alpha = pitch_angle - phi:
+           blade angle minus inflow angle).
         2. **Momentum Theory**: Axial and tangential momentum changes through
            an annular ring of the rotor disk.
         Convergence is achieved when the induced velocity factors (a, a')

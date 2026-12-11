@@ -223,8 +223,8 @@ CASES = {
     "porkchop_plot_analysis": {
         "departure_body": "Earth",
         "arrival_body": "Mars",
-        "departure_date_range": ["2025-04-01T00:00:00Z", "2025-05-01T00:00:00Z"],
-        "arrival_date_range": ["2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"],
+        "departure_date_range": ["2026-10-15T00:00:00Z", "2026-11-01T00:00:00Z"],
+        "arrival_date_range": ["2027-08-15T00:00:00Z", "2027-09-01T00:00:00Z"],
     },
     "monte_carlo_uncertainty_analysis": {
         "nominal_trajectory": {"trajectory": WAYPOINTS},

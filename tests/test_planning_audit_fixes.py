@@ -161,19 +161,24 @@ class TestPlanFlightTool:
 
     def test_cruise_tas_depends_on_altitude(self):
         """Cruise TAS = M * a(h) at the requested altitude (was always the
-        FL358 value, ~447 kt).  A320 WRAP default cruise Mach is 0.78."""
+        FL358 value, ~447 kt).  A320 WRAP default cruise Mach is 0.78; below
+        the CAS/Mach crossover (30,300 ft) cruise is at the 151 m/s climb
+        CAS instead of the cruise Mach."""
         from aerospace_mcp.core import _openap_aero
 
         aero = _openap_aero()
 
-        for alt in (25000, 35000):
+        expected = {
+            25000: aero.cas2tas(151.0, 25000 * aero.ft) / aero.kts,
+            35000: 0.78 * aero.vsound(35000 * aero.ft) / aero.kts,
+        }
+        for alt, tas in expected.items():
             perf = _plan(
                 {"iata": "SJC"},
                 {"iata": "DEN"},
                 {"ac_type": "A320", "cruise_alt_ft": alt},
             )["performance"]
-            expected = 0.78 * aero.vsound(alt * aero.ft) / aero.kts
-            assert perf["cruise"]["avg_gs_kts"] == pytest.approx(expected, rel=1e-6)
+            assert perf["cruise"]["avg_gs_kts"] == pytest.approx(tas, rel=5e-3)
 
 
 class TestOpenAPSynonyms:

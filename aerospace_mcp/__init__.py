@@ -44,7 +44,7 @@ from .core import (
     plan_flight,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # Symbols exported when using ``from aerospace_mcp import *``.
 __all__ = [

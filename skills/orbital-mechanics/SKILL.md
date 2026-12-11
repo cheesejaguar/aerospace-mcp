@@ -52,13 +52,14 @@ aerospace-mcp-cli run lambert_problem_solver \
 aerospace-mcp-cli run elements_to_state_vector \
   --orbital_elements '{"semi_major_axis_m":6793000,"eccentricity":0.0001,"inclination_deg":51.6,"raan_deg":0,"arg_periapsis_deg":0,"true_anomaly_deg":0,"epoch_utc":"2026-01-01T00:00:00Z"}'
 
-# Propagate orbit for 1 orbit period (~90 min)
+# Propagate for one orbit period (5572 s = 92.9 min for a = 6793 km)
 aerospace-mcp-cli run propagate_orbit_j2 \
   --initial_state '{"semi_major_axis_m":6793000,"eccentricity":0.0001,"inclination_deg":51.6,"raan_deg":0,"arg_periapsis_deg":0,"true_anomaly_deg":0,"epoch_utc":"2026-01-01T00:00:00Z"}' \
-  --propagation_time_s 5400 \
-  --time_step_s 60
+  --propagation_time_s 5572 \
+  --time_step_s 10
 
-# Calculate ground track for 2 hours
+# Calculate ground track for 2 hours (longitudes are geographic: the epoch
+# sets where the track lies over the Earth)
 aerospace-mcp-cli run calculate_ground_track \
   --orbital_state '{"semi_major_axis_m":6793000,"eccentricity":0.0001,"inclination_deg":51.6,"raan_deg":0,"arg_periapsis_deg":0,"true_anomaly_deg":0,"epoch_utc":"2026-01-01T00:00:00Z"}' \
   --duration_s 7200 \
@@ -112,25 +113,46 @@ print(result)
 - `--tof_s` (float, required): Time of flight in seconds
 - `--direction` (one of: prograde, retrograde; default: prograde)
 - `--num_revolutions` (int, default: 0)
-- `--central_body` (str, default: earth)
+- `--central_body` (str, default: earth): one of `earth`, `sun`, `moon`, `mars`, `venus`, `jupiter`; any other name is an error. It sets the gravitational parameter and the radius the reported altitudes are measured from
+
+Exactly collinear positions (0 or 180 degree transfers) have no unique transfer
+plane and are rejected.
 
 ### elements_to_state_vector
-- `--orbital_elements` (dict/JSON, required): `semi_major_axis_m`, `eccentricity`, `inclination_deg`, `raan_deg`, `arg_periapsis_deg`, `true_anomaly_deg`, `epoch_utc` (ISO 8601)
+- `--orbital_elements` (dict/JSON, required): `semi_major_axis_m`, `eccentricity`, `inclination_deg`, `raan_deg`, `arg_periapsis_deg`, `true_anomaly_deg`, `epoch_utc` (ISO 8601, required here)
 
 ### state_vector_to_elements
 - `--state_vector` (dict/JSON, required): `position_m` `[x,y,z]`, `velocity_ms` `[vx,vy,vz]`
 
 ### propagate_orbit_j2
-- `--initial_state` (dict/JSON, required): Orbital elements or state vector
-- `--propagation_time_s` (float, required): Propagation duration in seconds
-- `--time_step_s` (float, default: 60.0): Integration time step
+- `--initial_state` (dict/JSON, required): Orbital elements or state vector (`epoch_utc` optional, default J2000)
+- `--propagation_time_s` (float, required): Propagation duration in seconds (up to 30 days)
+- `--time_step_s` (float, default: 60.0): Integration time step (fixed-step RK4, at least 0.1 s)
+- `--max_points` (int, default: 200): Number of states returned (2-5000), evenly spaced; every step is still integrated
+
+Accuracy depends on the step: for a low Earth orbit a 10 s step is good to
+about a metre per day, the 60 s default drifts by about 2 km per day, and steps
+of several minutes are unusable. Earth only (its gravity and J2).
 
 ### calculate_ground_track
-- `--orbital_state` (dict/JSON, required): Orbital state
+- `--orbital_state` (dict/JSON, required): Orbital state (elements or state vector, with `epoch_utc`)
 - `--duration_s` (float, required): Ground track duration in seconds
 - `--time_step_s` (float, default: 60.0): Time step for track points
+- `--max_points` (int, default: 200): Number of track points returned (2-5000)
+
+Longitude is geographic (east of Greenwich): Greenwich sidereal time at
+`epoch_utc` and the Earth's rotation are accounted for, so the same orbit at a
+different epoch lies over a different part of the Earth. Latitude is geocentric
+and altitude is above the equatorial radius (spherical Earth).
 
 ### orbital_rendezvous_planning
 - `--chaser_elements` (dict/JSON, required): Chaser spacecraft orbital elements
 - `--target_elements` (dict/JSON, required): Target spacecraft orbital elements
-- `--rendezvous_options` (dict/JSON, optional): Planning options
+- `--rendezvous_options` (dict/JSON, optional): Reserved; currently unused
+
+The plan is the classical impulsive sequence: circularize an eccentric chaser,
+wait for the Hohmann lead angle, Hohmann transfer to the target radius, then a
+plane change for any inclination or RAAN difference (orbits of equal radius use
+a phasing orbit). It reports each burn, `total_delta_v_ms`, `phasing_time_s`
+(the wait) and `time_to_rendezvous_s`. The target is treated as circular and
+motion is two-body about the Earth.

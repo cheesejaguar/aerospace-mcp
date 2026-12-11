@@ -10,6 +10,7 @@ Do NOT use for real flight planning, navigation, or aircraft operations.
 
 import json
 import logging
+import math
 from typing import Literal
 
 from ..core import (
@@ -205,8 +206,9 @@ def plan_flight(
             arrive_airport.lat,
             arrive_airport.lon,
         )
-        initial_bearing = g["azi1"]
-        final_bearing = g["azi2"]
+        # geographiclib azimuths are in (-180, 180]; report compass bearings.
+        initial_bearing = g["azi1"] % 360.0
+        final_bearing = g["azi2"] % 360.0
 
         # Convert to nautical miles (1 km = 0.539957 NM, per ICAO definition)
         NM_PER_KM = 0.539956803  # nautical miles per kilometer
@@ -328,8 +330,11 @@ def calculate_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> st
 
         # Calculate bearings
         g = Geodesic.WGS84.Inverse(lat1, lon1, lat2, lon2)
-        initial_bearing = g["azi1"]
-        final_bearing = g["azi2"]
+        # geographiclib azimuths are in (-180, 180]; report compass bearings
+        # (0-360, clockwise from true north), the convention wind directions
+        # use elsewhere in these tools.
+        initial_bearing = g["azi1"] % 360.0
+        final_bearing = g["azi2"] % 360.0
 
         # Convert to nautical miles
         NM_PER_KM = 0.539956803
@@ -360,8 +365,11 @@ def get_aircraft_performance(
 
     Args:
         aircraft_type: ICAO aircraft type code (e.g., 'A320', 'B737')
-        distance_km: Flight distance in kilometers
-        cruise_altitude_ft: Cruise altitude in feet
+        distance_km: Flight distance in kilometers (>= 0)
+        cruise_altitude_ft: Cruise altitude in feet (8000-45000, the same
+            range plan_flight accepts). Below the CAS/Mach crossover (about
+            30,000 ft) cruise is flown at the climb schedule's CAS rather
+            than at the cruise Mach.
 
     Returns:
         JSON string with performance estimates or error message.
@@ -374,6 +382,18 @@ def get_aircraft_performance(
         return "OpenAP library is not available. Install with: pip install openap"
 
     try:
+        # A negative distance used to return negative time and fuel, and
+        # altitudes outside the modelled range a normal-looking result.
+        if not (math.isfinite(distance_km) and distance_km >= 0):
+            return "Performance estimation error: distance_km must be >= 0"
+        if not (
+            math.isfinite(cruise_altitude_ft) and 8000 <= cruise_altitude_ft <= 45000
+        ):
+            return (
+                "Performance estimation error: cruise_altitude_ft must be "
+                "between 8000 and 45000"
+            )
+
         # estimates_openap signature: (ac_type, cruise_alt_ft, mass_kg, route_dist_km)
         # returns: (dict, engine_name_str)
         performance, engine_name = estimates_openap(
@@ -398,7 +418,7 @@ def get_system_status() -> str:
     """
     status = {
         "system": "Aerospace MCP Server",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "status": "operational",
         "capabilities": {
             "airport_search": True,

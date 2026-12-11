@@ -38,27 +38,44 @@ A0 = 340.29  # m/s -- ISA sea-level speed of sound (sqrt(GAMMA * R_AIR * T0))
 LAPSE_RATE = 0.0065  # K/m -- Temperature lapse rate in the troposphere (0-11 km)
 
 
+# ISA layers above the troposphere: (base geopotential altitude m, lapse
+# rate K/m of the layer starting there).  ICAO Doc 7488 / US Standard
+# Atmosphere 1976, up to the stratopause.
+_ISA_UPPER_LAYERS = (
+    (11000.0, 0.0),  # tropopause, isothermal at 216.65 K
+    (20000.0, 0.001),  # stratosphere I
+    (32000.0, 0.0028),  # stratosphere II
+    (47000.0, 0.0),  # stratopause (top of this model)
+)
+
+# Lowest and highest geopotential altitude the ISA model is evaluated at.
+ISA_MIN_ALTITUDE_M = -5000.0
+ISA_MAX_ALTITUDE_M = 47000.0
+
+
 def _get_isa_conditions(altitude_m: float) -> dict:
     """Get ISA atmospheric conditions at a given geopotential altitude.
 
-    Uses the barometric formula to compute pressure, temperature, density,
-    and speed of sound. The troposphere (0-11 km) has a linear temperature
-    lapse; the tropopause/lower stratosphere (11-20 km) is isothermal.
+    Uses the barometric formulas to compute pressure, temperature, density,
+    and speed of sound: a linear temperature lapse in the troposphere
+    (which also holds below sea level: negative pressure altitudes are
+    ordinary on a high-pressure day), isothermal 11-20 km, then the
+    stratospheric gradient layers (+1.0 K/km to 32 km, +2.8 K/km to 47 km).
 
     Args:
-        altitude_m: Geopotential altitude in meters. Negative values are
-            clamped to 0.
+        altitude_m: Geopotential altitude in meters, from
+            ``ISA_MIN_ALTITUDE_M`` (-5000 m) to ``ISA_MAX_ALTITUDE_M``
+            (47 km); values outside are clamped to the nearest limit.
 
     Returns:
         Dict with pressure_pa, temperature_k, temperature_c, density_kg_m3,
         speed_of_sound_ms, and dimensionless ratios (pressure, density,
         temperature) relative to sea-level ISA values.
     """
-    if altitude_m < 0:
-        altitude_m = 0
+    altitude_m = min(max(altitude_m, ISA_MIN_ALTITUDE_M), ISA_MAX_ALTITUDE_M)
 
     if altitude_m <= 11000:
-        # Troposphere (0 to 11 km): linear temperature decrease.
+        # Troposphere (below 11 km): linear temperature decrease.
         # T = T0 - L * h  where L = LAPSE_RATE = 0.0065 K/m
         T = T0 - LAPSE_RATE * altitude_m
         # Barometric formula for troposphere (with lapse rate):
@@ -66,14 +83,26 @@ def _get_isa_conditions(altitude_m: float) -> dict:
         # Exponent g0/(R*L) = 9.80665 / (287.05 * 0.0065) = 5.2559
         P = P0 * (T / T0) ** (G0 / (R_AIR * LAPSE_RATE))
     else:
-        # Tropopause / lower stratosphere (11 km+): isothermal at 216.65 K.
-        # First compute conditions at the tropopause boundary (11 km).
-        T_trop = T0 - LAPSE_RATE * 11000  # 216.65 K
-        P_trop = P0 * (T_trop / T0) ** (G0 / (R_AIR * LAPSE_RATE))
-        T = T_trop
-        # Barometric formula for isothermal layer:
-        # P = P_trop * exp(-g0 * (h - h_trop) / (R * T_trop))
-        P = P_trop * math.exp(-G0 * (altitude_m - 11000) / (R_AIR * T_trop))
+        # Integrate layer by layer from the tropopause (11 km, 216.65 K).
+        T = T0 - LAPSE_RATE * 11000
+        P = P0 * (T / T0) ** (G0 / (R_AIR * LAPSE_RATE))
+        for index, (base_m, lapse) in enumerate(_ISA_UPPER_LAYERS):
+            top_m = (
+                _ISA_UPPER_LAYERS[index + 1][0]
+                if index + 1 < len(_ISA_UPPER_LAYERS)
+                else ISA_MAX_ALTITUDE_M
+            )
+            dh = min(altitude_m, top_m) - base_m
+            if dh <= 0:
+                break
+            if lapse == 0.0:
+                # Isothermal layer: P = P_base * exp(-g0 * dh / (R * T))
+                P *= math.exp(-G0 * dh / (R_AIR * T))
+            else:
+                # Gradient layer: P = P_base * (T_top / T_base)^(-g0 / (R * L))
+                T_top = T + lapse * dh
+                P *= (T_top / T) ** (-G0 / (R_AIR * lapse))
+                T = T_top
 
     # Ideal gas law: rho = P / (R * T)
     rho = P / (R_AIR * T)
@@ -490,12 +519,22 @@ def stall_speed_calculator(
         cl_max_clean: Maximum lift coefficient in clean configuration
         cl_max_takeoff: Max CL with takeoff flaps (optional)
         cl_max_landing: Max CL with landing flaps (optional)
-        altitude_ft: Pressure altitude in feet
-        load_factor: Load factor (default 1.0 for level flight)
+        altitude_ft: Pressure altitude in feet (ISA temperature)
+        load_factor: Load factor (default 1.0 for level flight; a level
+            turn at bank angle phi has n = 1 / cos(phi))
 
     Returns:
         Formatted string with stall speed calculations for each configuration,
-        plus reference speeds (VREF, V2_min) and altitude correction.
+        plus reference speeds (VREF, V2_min) and the true airspeeds.
+
+    Note:
+        The lift equation gives the stall speed as a true airspeed,
+        V = sqrt(2 n W / (rho S CL_max)), which grows with altitude. V-speeds
+        are airspeed-indicator values, so ``stall_speeds`` and
+        ``reference_speeds`` are reported as calibrated airspeed (KCAS, equal
+        to KIAS with zero position error), which is nearly independent of
+        altitude; the true airspeeds are listed separately under
+        ``true_airspeeds``.
 
     Raises:
         No exceptions are raised directly; errors are returned as formatted strings.
@@ -541,23 +580,30 @@ def stall_speed_calculator(
         if cl_max_landing is None:
             cl_max_landing = cl_max_clean * 1.5  # ~50% increase with landing flaps
 
-        # Calculate stall speeds
+        # Stall true airspeeds (m/s) from the lift equation
         vs1 = calc_vs(cl_max_clean)  # Clean stall speed
         vs_to = calc_vs(cl_max_takeoff)  # Takeoff config stall speed
         vs0 = calc_vs(cl_max_landing)  # Landing config stall speed (VS0)
 
-        # Convert to knots
-        ms_to_kts = 1.943844
-        vs1_kts = vs1 * ms_to_kts
-        vs_to_kts = vs_to * ms_to_kts
-        vs0_kts = vs0 * ms_to_kts
+        vs1_ktas = vs1 * MS_TO_KTS
+        vs_to_ktas = vs_to * MS_TO_KTS
+        vs0_ktas = vs0 * MS_TO_KTS
 
-        # Calculate at sea level for reference
-        rho_sl = RHO0
+        # V-speeds are calibrated airspeeds: convert each TAS with the
+        # compressible pitot relation at this altitude.
+        def to_kcas(tas_ms: float) -> float:
+            return _tas_to_cas_kts(tas_ms, isa["speed_of_sound_ms"], isa["pressure_pa"])
+
+        vs1_kts = to_kcas(vs1)
+        vs_to_kts = to_kcas(vs_to)
+        vs0_kts = to_kcas(vs0)
+
+        # Sea-level stall speed for reference (there TAS = CAS)
         vs1_sl = math.sqrt(
-            (2 * weight_n * abs(load_factor)) / (rho_sl * wing_area_m2 * cl_max_clean)
+            (2 * weight_n * abs(load_factor)) / (RHO0 * wing_area_m2 * cl_max_clean)
         )
-        vs1_sl_kts = vs1_sl * ms_to_kts
+        vs1_sl_kts = vs1_sl * MS_TO_KTS
+        tas_increase_pct = (vs1_ktas / vs1_sl_kts - 1) * 100 if vs1_sl_kts > 0 else 0.0
 
         # Stall warning speeds (typically 5-10% above stall)
         vs_warning_kts = vs0_kts * 1.05
@@ -576,13 +622,22 @@ def stall_speed_calculator(
                 "altitude_ft": altitude_ft,
                 "load_factor": load_factor,
             },
+            "airspeed_type": (
+                "stall_speeds and reference_speeds are KCAS (= KIAS with zero "
+                "position error); true_airspeeds are KTAS"
+            ),
             "stall_speeds": {
                 "VS1_clean_kts": round(vs1_kts, 1),
-                "VS1_clean_ms": round(vs1, 2),
+                "VS1_clean_ms": round(vs1_kts * KTS_TO_MS, 2),
                 "VS_takeoff_kts": round(vs_to_kts, 1),
-                "VS_takeoff_ms": round(vs_to, 2),
+                "VS_takeoff_ms": round(vs_to_kts * KTS_TO_MS, 2),
                 "VS0_landing_kts": round(vs0_kts, 1),
-                "VS0_landing_ms": round(vs0, 2),
+                "VS0_landing_ms": round(vs0_kts * KTS_TO_MS, 2),
+            },
+            "true_airspeeds": {
+                "VS1_clean_ktas": round(vs1_ktas, 1),
+                "VS_takeoff_ktas": round(vs_to_ktas, 1),
+                "VS0_landing_ktas": round(vs0_ktas, 1),
             },
             "reference_speeds": {
                 "VREF_kts": round(vref, 1),
@@ -591,9 +646,8 @@ def stall_speed_calculator(
             },
             "sea_level_reference": {
                 "VS1_sl_kts": round(vs1_sl_kts, 1),
-                "altitude_correction_pct": (
-                    round((vs1_kts / vs1_sl_kts - 1) * 100, 1) if vs1_sl_kts > 0 else 0
-                ),
+                # How much faster the stall true airspeed is than at sea level
+                "altitude_correction_pct": round(tas_increase_pct, 1),
             },
             "atmospheric": {
                 "altitude_ft": altitude_ft,
@@ -609,19 +663,19 @@ Aircraft: {weight_kg:,.0f} kg, {wing_area_m2:.1f} m² wing area
 Altitude: {altitude_ft:,.0f} ft (ρ = {rho:.5f} kg/m³)
 Load Factor: {load_factor:.1f}g
 
-Stall Speeds:
-  VS1 (Clean):      {vs1_kts:>6.1f} kts ({vs1:.1f} m/s) - CL_max = {cl_max_clean:.2f}
-  VS (Takeoff):     {vs_to_kts:>6.1f} kts ({vs_to:.1f} m/s) - CL_max = {cl_max_takeoff:.2f}
-  VS0 (Landing):    {vs0_kts:>6.1f} kts ({vs0:.1f} m/s) - CL_max = {cl_max_landing:.2f}
+Stall Speeds (KCAS, = KIAS with zero position error; KTAS in brackets):
+  VS1 (Clean):      {vs1_kts:>6.1f} kts [{vs1_ktas:.1f} KTAS] - CL_max = {cl_max_clean:.2f}
+  VS (Takeoff):     {vs_to_kts:>6.1f} kts [{vs_to_ktas:.1f} KTAS] - CL_max = {cl_max_takeoff:.2f}
+  VS0 (Landing):    {vs0_kts:>6.1f} kts [{vs0_ktas:.1f} KTAS] - CL_max = {cl_max_landing:.2f}
 
-Reference Speeds (based on stall):
+Reference Speeds (KCAS, based on stall):
   VREF (1.3 VS0):   {vref:>6.1f} kts
   V2 min (1.13 VS): {v2_min:>6.1f} kts
   Stall Warning:    {vs_warning_kts:>6.1f} kts
 
 Sea Level Reference:
   VS1 at SL:        {vs1_sl_kts:>6.1f} kts
-  Altitude Effect:  +{(vs1_kts / vs1_sl_kts - 1) * 100:.1f}% increase
+  True airspeed at this altitude: {tas_increase_pct:+.1f}% vs sea level
 
 {json.dumps(result, indent=2)}
 """

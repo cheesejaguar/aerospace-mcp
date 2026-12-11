@@ -189,12 +189,20 @@ class TestThrustProfileOptimization:
         # Should complete optimization
         assert result.iterations > 0
 
-        # Should have optimal parameters for each segment
+        # One multiplier per segment: the segment's thrust relative to the
+        # average thrust, so they average to 1 and match the returned curve.
+        average_thrust = 15000.0 / 8.0
+        curve = result.optimal_parameters["thrust_curve"]
+        multipliers = []
         for i in range(4):
             param_key = f"thrust_mult_seg_{i + 1}"
             assert param_key in result.optimal_parameters
             multiplier = result.optimal_parameters[param_key]
-            assert 0.1 <= multiplier <= 3.0  # Within bounds
+            # Search variables are bounded to [0.1, 3.0] before normalizing.
+            assert 0.4 / 9.1 <= multiplier <= 12.0 / 3.3
+            assert curve[2 * i][1] == pytest.approx(multiplier * average_thrust)
+            multipliers.append(multiplier)
+        assert sum(multipliers) / 4 == pytest.approx(1.0)
 
         # Should achieve some performance (may be low due to optimization challenges)
         assert result.optimal_objective > 0.0

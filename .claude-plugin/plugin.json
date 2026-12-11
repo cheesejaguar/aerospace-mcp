@@ -1,6 +1,6 @@
 {
   "name": "aerospace-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Aerospace engineering tools for Claude: flight planning, atmosphere, aerodynamics, propellers, rockets, orbital mechanics, GNC and aircraft performance. Educational and research use only.",
   "author": {
     "name": "Aaron",

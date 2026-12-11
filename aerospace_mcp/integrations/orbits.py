@@ -141,9 +141,11 @@ class GroundTrack:
     """Sub-satellite ground track point (latitude, longitude, altitude).
 
     Attributes:
-        latitude_deg: Geodetic latitude in degrees (-90 to +90).
-        longitude_deg: Geodetic longitude in degrees (-180 to +180).
-        altitude_m: Altitude above Earth surface in meters.
+        latitude_deg: Geocentric latitude in degrees (-90 to +90).
+        longitude_deg: Geographic longitude east of Greenwich in degrees
+            (-180 to +180).
+        altitude_m: Height above the equatorial radius in meters
+            (spherical Earth).
         time_utc: UTC timestamp in ISO-8601 format.
     """
 
@@ -540,7 +542,8 @@ def ground_track_sampled(
 
     Equivalent to :func:`calculate_ground_track` on the states of
     :func:`propagate_orbit_j2` (times since the first state come from the
-    propagator), but the latitude/longitude/altitude extents are taken over
+    propagator, and longitudes are geographic: Greenwich sidereal time at
+    the initial epoch is accounted for), but the latitude/longitude/altitude extents are taken over
     every point while only up to ``max_points`` evenly spaced points
     (first and last always kept) are returned.
 
@@ -559,7 +562,9 @@ def ground_track_sampled(
     if len(samples) > 100_001:
         raise ValueError("too many orbit states (max 100001)")
     elapsed = [s[0] for s in samples]
-    track = _native.ground_track([s[1] for s in samples], elapsed)
+    track = _native.ground_track(
+        [s[1] for s in samples], elapsed, _gmst_at(initial_state.epoch_utc)
+    )
 
     extents = {}
     for k, key in enumerate(("latitude_deg", "longitude_deg", "altitude_m")):
@@ -581,6 +586,22 @@ def ground_track_sampled(
 # ===========================================================================
 # Ground Track Computation
 # ===========================================================================
+
+
+def _gmst_at(epoch_utc: str | None) -> float:
+    """Greenwich Mean Sidereal Time (rad) at an ISO-8601 UTC epoch.
+
+    Ground-track longitude is measured from Greenwich, which at the epoch
+    is rotated GMST east of the inertial x-axis. Returns 0 when the epoch
+    is missing or does not parse; the longitudes are then relative to the
+    inertial x-axis at the first sample rather than geographic.
+    """
+    from .frames import _gmst_rad
+
+    try:
+        return _gmst_rad(epoch_utc)
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
 
 
 def _elapsed_seconds(
@@ -606,10 +627,15 @@ def calculate_ground_track(
     """Calculate the sub-satellite ground track from orbit state vectors.
 
     Converts ECI position to latitude/longitude (spherical Earth) by
-    accounting for Earth's rotation.  Longitude is adjusted by subtracting
-    ``OMEGA_EARTH * t`` (``t`` = time since the first state) to approximate
-    the ECI-to-ECEF transformation (ignoring precession/nutation for
-    simplicity) and wrapped into [-180, 180).
+    accounting for Earth's rotation.  Geographic longitude is the right
+    ascension minus the Greenwich sidereal angle,
+    ``lon = atan2(y, x) - (GMST(epoch_0) + OMEGA_EARTH * t)``, with
+    ``epoch_0`` the first state's epoch and ``t`` the time since it
+    (IAU-1982 GMST; precession/nutation ignored), wrapped into
+    [-180, 180).  If the first state's epoch does not parse, GMST is taken
+    as 0 and the longitudes are relative to the inertial x-axis at the
+    first state instead of to Greenwich.  Latitude is geocentric and
+    altitude is above the equatorial radius (spherical Earth).
 
     ``t`` comes from the states' epochs when they parse and strictly
     increase (as states from :func:`propagate_orbit_j2` do, including its
@@ -635,6 +661,7 @@ def calculate_ground_track(
     track = _native.ground_track(
         [s.position_m for s in orbit_states],
         _elapsed_seconds(orbit_states, time_step_s),
+        _gmst_at(orbit_states[0].epoch_utc) if orbit_states else 0.0,
     )
     return [
         GroundTrack(
@@ -759,25 +786,71 @@ def solve_lambert(
 # ===========================================================================
 
 
+#: Lowest perigee altitude accepted for a phasing orbit (m).
+_MIN_PHASING_PERIGEE_ALT_M = 100e3
+
+#: Radii closer than this are treated as the same orbit (m).
+_SAME_RADIUS_TOL_M = 1.0
+
+
+def _wrap_two_pi(angle_rad: float) -> float:
+    """Wrap an angle into ``[0, 2*pi)``."""
+    wrapped = math.fmod(angle_rad, 2.0 * math.pi)
+    return wrapped + 2.0 * math.pi if wrapped < 0.0 else wrapped
+
+
 def orbital_rendezvous_planning(
     chaser_elements: OrbitElements, target_elements: OrbitElements
 ) -> dict[str, Any]:
-    """Plan orbital rendezvous maneuvers between two spacecraft.
+    """Plan an impulsive rendezvous between two spacecraft (Earth orbits).
 
-    Computes the relative geometry (phase angle, distance) between a
-    chaser and target spacecraft, estimates the synodic period for
-    phasing, and generates a simplified maneuver sequence including
-    circularization and altitude-matching burns.
+    The plan is the classical circular-orbit rendezvous (Vallado, 4th ed.,
+    Sec. 6.6; Curtis, 3rd ed., Sec. 6.5-6.6):
+
+    1. **Circularize** an eccentric chaser (e > 0.01) at its apoapsis,
+       ``dv = v_circ(r_a) - v_apoapsis``.
+    2. **Wait** on the circular orbit until the target leads the chaser by
+       the Hohmann lead angle ``pi - n_t * t_transfer`` (``n`` = mean
+       motion). The lead angle closes at the relative rate ``n_t - n_c``,
+       so the wait is the angle still to close divided by that rate. The
+       lead angle is *signed*: it is measured from the chaser to the target
+       in the direction of orbital motion (0-360 deg), because a target 30
+       deg behind takes far longer to catch than one 30 deg ahead.
+    3. **Hohmann transfer** to the target's radius (two tangential burns).
+    4. **Plane change** by the angle between the two orbit planes,
+       ``dv = 2 v sin(theta / 2)``, at the higher of the two radii, where
+       the speed is lowest. ``theta`` comes from both the inclination and
+       the RAAN difference: ``cos(theta) = cos(i1) cos(i2) + sin(i1)
+       sin(i2) cos(dRAAN)``.
+
+    When both orbits already have the same radius there is no relative
+    drift, so the phase is closed with a **phasing orbit** instead: two
+    equal and opposite burns at the same point, on an orbit whose period is
+    ``T (1 - phase / (2 pi k))`` (target ahead, faster inner orbit, the
+    smallest ``k`` revolutions that keep perigee above 100 km) or ``T (1 +
+    (2 pi - phase) / (2 pi))`` (target more than half a revolution ahead,
+    slower outer orbit).
+
+    Simplifications: two-body motion; the target is taken to be on a
+    circular orbit at its apoapsis radius (a warning is added when its
+    eccentricity exceeds 0.01); the phase is taken from the current
+    positions, so the coast to apoapsis before circularizing is not
+    accounted for; the plane change is a separate burn, not combined with
+    a transfer burn; no terminal (proximity) phase.
 
     Args:
         chaser_elements: Chaser spacecraft orbital elements.
         target_elements: Target spacecraft orbital elements.
 
     Returns:
-        Rendezvous plan dictionary with relative distance, phase angle,
-        phasing time, delta-V estimates, and maneuver list.  The phasing
-        times are ``None`` when both orbits have the same period (within
-        1 s): the phase angle then never closes without a maneuver.
+        Rendezvous plan: relative geometry, ``phase_angle_deg`` (signed lead
+        of the target, 0-360), ``required_lead_angle_deg``,
+        ``phasing_time_s`` (the wait before the transfer; ``None`` when the
+        orbits have the same period and nothing drifts), ``transfer_time_s``,
+        ``time_to_rendezvous_s`` (wait + transfer, or the phasing-orbit
+        duration), ``plane_change_angle_deg``, the maneuver list with each
+        burn's delta-V, their sum ``total_delta_v_ms``, ``assumptions`` and
+        ``warnings``.
     """
     # Convert to state vectors for analysis
     chaser_state = elements_to_state_vector(chaser_elements)
@@ -793,74 +866,169 @@ def orbital_rendezvous_planning(
     chaser_props = calculate_orbit_properties(chaser_elements)
     target_props = calculate_orbit_properties(target_elements)
 
-    # Phase angle between spacecraft
-    chaser_r = vector_magnitude(chaser_state.position_m)
-    target_r = vector_magnitude(target_state.position_m)
+    warnings: list[str] = []
 
-    cos_phase = vector_dot(chaser_state.position_m, target_state.position_m) / (
-        chaser_r * target_r
+    # Signed phase: angle from the chaser to the target, measured in the
+    # chaser's direction of motion (about its angular momentum vector).
+    h_hat = vector_normalize(
+        vector_cross(chaser_state.position_m, chaser_state.velocity_ms)
     )
-    cos_phase = max(-1, min(1, cos_phase))
-    phase_angle_rad = math.acos(cos_phase)
-
-    # Estimate phasing time
-    phasing_time_s: float | None
-    if abs(chaser_props.period_s - target_props.period_s) > 1:
-        synodic_period = abs(
-            chaser_props.period_s
-            * target_props.period_s
-            / (chaser_props.period_s - target_props.period_s)
+    phase_angle_rad = _wrap_two_pi(
+        math.atan2(
+            vector_dot(
+                vector_cross(chaser_state.position_m, target_state.position_m), h_hat
+            ),
+            vector_dot(chaser_state.position_m, target_state.position_m),
         )
-        phasing_time_s = phase_angle_rad / (2 * math.pi) * synodic_period
-    else:
-        # Equal periods: no natural drift.  None rather than inf, which is
-        # not valid JSON for MCP clients.
-        phasing_time_s = None
+    )
 
-    # Delta-V estimates for circularization if needed
+    # Angle between the orbit planes (inclination and RAAN both count).
+    i_c = deg_to_rad(chaser_elements.inclination_deg)
+    i_t = deg_to_rad(target_elements.inclination_deg)
+    d_raan = deg_to_rad(target_elements.raan_deg - chaser_elements.raan_deg)
+    cos_plane = math.cos(i_c) * math.cos(i_t) + math.sin(i_c) * math.sin(
+        i_t
+    ) * math.cos(d_raan)
+    plane_angle_rad = math.acos(max(-1.0, min(1.0, cos_plane)))
+
+    maneuvers: list[dict[str, Any]] = []
+
+    # 1. Circularize an eccentric chaser at apoapsis.
     chaser_circ_dv = 0.0
-
     if chaser_elements.eccentricity > 0.01:
-        # Circularization delta-V (rough estimate)
+        r_chaser = chaser_elements.semi_major_axis_m * (
+            1 + chaser_elements.eccentricity
+        )
         v_ap = math.sqrt(
-            MU_EARTH
-            * (
-                2
-                / (
-                    chaser_elements.semi_major_axis_m
-                    * (1 + chaser_elements.eccentricity)
-                )
-                - 1 / chaser_elements.semi_major_axis_m
-            )
+            MU_EARTH * (2 / r_chaser - 1 / chaser_elements.semi_major_axis_m)
         )
-        v_circ = math.sqrt(
-            MU_EARTH
-            / (chaser_elements.semi_major_axis_m * (1 + chaser_elements.eccentricity))
-        )
-        chaser_circ_dv = abs(v_circ - v_ap)
-
-    # Create sample maneuvers
-    maneuvers = []
-
-    # Add a simple phasing maneuver
-    if chaser_circ_dv > 0:
+        chaser_circ_dv = abs(math.sqrt(MU_EARTH / r_chaser) - v_ap)
         maneuvers.append(
             {
                 "delta_v_ms": chaser_circ_dv,
                 "type": "circularization",
-                "description": "Circularize chaser orbit",
+                "description": "Circularize chaser orbit at its apoapsis",
             }
         )
+    else:
+        r_chaser = chaser_elements.semi_major_axis_m
 
-    # Add altitude matching maneuver if needed
-    altitude_diff = abs(chaser_props.apoapsis_m - target_props.apoapsis_m)
-    if altitude_diff > 1000:  # More than 1 km difference
-        altitude_dv = 50.0  # Rough estimate for altitude adjustment
+    if target_elements.eccentricity > 0.01:
+        r_target = target_elements.semi_major_axis_m * (
+            1 + target_elements.eccentricity
+        )
+        warnings.append(
+            "Target orbit is eccentric; the plan treats it as circular at its "
+            "apoapsis radius, so delta-V and timing are approximate."
+        )
+    else:
+        r_target = target_elements.semi_major_axis_m
+
+    n_chaser = math.sqrt(MU_EARTH / r_chaser**3)
+    n_target = math.sqrt(MU_EARTH / r_target**3)
+
+    phasing_time_s: float | None = None
+    transfer_time_s = 0.0
+    required_lead_rad: float | None = None
+    time_to_rendezvous_s: float | None
+
+    if abs(r_chaser - r_target) > _SAME_RADIUS_TOL_M:
+        # 2-3. Wait for the Hohmann lead angle, then transfer.
+        transfer = hohmann_transfer(r_chaser, r_target)
+        transfer_time_s = transfer["transfer_time_s"]
+        required_lead_rad = _wrap_two_pi(math.pi - n_target * transfer_time_s)
+        relative_rate = n_target - n_chaser  # d(phase)/dt
+        if relative_rate < 0:
+            # Chaser is lower and faster: the lead shrinks.
+            to_close = _wrap_two_pi(phase_angle_rad - required_lead_rad)
+        else:
+            to_close = _wrap_two_pi(required_lead_rad - phase_angle_rad)
+        phasing_time_s = to_close / abs(relative_rate)
+        time_to_rendezvous_s = phasing_time_s + transfer_time_s
         maneuvers.append(
             {
-                "delta_v_ms": altitude_dv,
-                "type": "altitude_adjustment",
-                "description": "Match target altitude",
+                "delta_v_ms": abs(transfer["delta_v1_ms"]),
+                "type": "hohmann_departure",
+                "description": "Enter the Hohmann transfer ellipse",
+                "time_from_start_s": phasing_time_s,
+            }
+        )
+        maneuvers.append(
+            {
+                "delta_v_ms": abs(transfer["delta_v2_ms"]),
+                "type": "hohmann_arrival",
+                "description": "Circularize at the target radius",
+                "time_from_start_s": time_to_rendezvous_s,
+            }
+        )
+    elif min(phase_angle_rad, 2.0 * math.pi - phase_angle_rad) > 1e-9:
+        # Same orbit radius, different position: phasing orbit.
+        period = 2.0 * math.pi / n_target
+        v_circ = math.sqrt(MU_EARTH / r_target)
+        revolutions = 1
+        if phase_angle_rad <= math.pi:
+            # Target ahead: a shorter (inner) orbit catches up. Use more
+            # revolutions if one would dip the perigee into the atmosphere.
+            while True:
+                phasing_period = period * (
+                    1.0 - phase_angle_rad / (2.0 * math.pi * revolutions)
+                )
+                a_phasing = (MU_EARTH * (phasing_period / (2.0 * math.pi)) ** 2) ** (
+                    1.0 / 3.0
+                )
+                perigee = 2.0 * a_phasing - r_target
+                if perigee >= R_EARTH + _MIN_PHASING_PERIGEE_ALT_M or revolutions >= 50:
+                    break
+                revolutions += 1
+            if perigee < R_EARTH + _MIN_PHASING_PERIGEE_ALT_M:
+                warnings.append(
+                    "Phasing orbit perigee is below 100 km altitude even with "
+                    "50 revolutions; the orbit is too low for this plan."
+                )
+        else:
+            # Target effectively behind: a longer (outer) orbit lets it catch up.
+            phasing_period = period * (
+                1.0 + (2.0 * math.pi - phase_angle_rad) / (2.0 * math.pi)
+            )
+            a_phasing = (MU_EARTH * (phasing_period / (2.0 * math.pi)) ** 2) ** (
+                1.0 / 3.0
+            )
+        v_phasing = math.sqrt(MU_EARTH * (2.0 / r_target - 1.0 / a_phasing))
+        burn = abs(v_phasing - v_circ)
+        time_to_rendezvous_s = revolutions * phasing_period
+        maneuvers.append(
+            {
+                "delta_v_ms": burn,
+                "type": "phasing_entry",
+                "description": (
+                    f"Enter a phasing orbit ({revolutions} revolution(s), "
+                    f"period {phasing_period:.1f} s)"
+                ),
+                "time_from_start_s": 0.0,
+            }
+        )
+        maneuvers.append(
+            {
+                "delta_v_ms": burn,
+                "type": "phasing_exit",
+                "description": "Return to the target orbit at the same point",
+                "time_from_start_s": time_to_rendezvous_s,
+            }
+        )
+    else:
+        # Same radius and same position along the orbit.
+        time_to_rendezvous_s = 0.0
+
+    # 4. Plane change at the higher radius, where the speed is lowest.
+    if plane_angle_rad > 1e-9:
+        v_plane = math.sqrt(MU_EARTH / max(r_chaser, r_target))
+        maneuvers.append(
+            {
+                "delta_v_ms": 2.0 * v_plane * math.sin(plane_angle_rad / 2.0),
+                "type": "plane_change",
+                "description": (
+                    f"Rotate the orbit plane by {rad_to_deg(plane_angle_rad):.3f} deg"
+                ),
             }
         )
 
@@ -871,26 +1039,182 @@ def orbital_rendezvous_planning(
         "relative_distance_m": rel_distance,
         "relative_distance_km": rel_distance / 1000,
         "phase_angle_deg": rad_to_deg(phase_angle_rad),
+        "required_lead_angle_deg": (
+            rad_to_deg(required_lead_rad) if required_lead_rad is not None else None
+        ),
+        "plane_change_angle_deg": rad_to_deg(plane_angle_rad),
         "phasing_time_s": phasing_time_s,
         "phasing_time_h": (
             phasing_time_s / 3600 if phasing_time_s is not None else None
         ),
-        "time_to_rendezvous_s": phasing_time_s,  # Add expected key
+        "transfer_time_s": transfer_time_s,
+        "time_to_rendezvous_s": time_to_rendezvous_s,
         "chaser_period_s": chaser_props.period_s,
         "target_period_s": target_props.period_s,
         "period_difference_s": abs(chaser_props.period_s - target_props.period_s),
-        "altitude_difference_m": abs(chaser_props.apoapsis_m - target_props.apoapsis_m),
+        "altitude_difference_m": abs(r_chaser - r_target),
         "estimated_circularization_dv_ms": chaser_circ_dv,
-        "total_delta_v_ms": total_dv,  # Add expected key
-        "maneuvers": maneuvers,  # Add expected key
+        "total_delta_v_ms": total_dv,
+        "maneuvers": maneuvers,
         "feasibility": (
             "Good"
-            if rel_distance < 100000
-            and abs(chaser_elements.inclination_deg - target_elements.inclination_deg)
-            < 5.0
+            if total_dv < 500.0 and rad_to_deg(plane_angle_rad) < 5.0
             else "Challenging"
         ),
+        "assumptions": [
+            "Two-body motion about the Earth, impulsive burns",
+            "Target on a circular orbit (its apoapsis radius if eccentric)",
+            "Phase taken from the current positions",
+            "Plane change performed separately at the higher radius",
+            "feasibility is 'Good' below 500 m/s total and 5 deg of plane change",
+        ],
+        "warnings": warnings,
     }
+
+
+# ===========================================================================
+# Approximate Planetary Ephemeris (Keplerian elements)
+# ===========================================================================
+
+#: Astronomical unit (IAU 2012), m.
+AU_M = 1.495978707e11
+
+#: Heliocentric gravitational parameter, m^3/s^2.
+MU_SUN = 1.32712440018e20
+
+#: Keplerian elements at J2000 and their rates per Julian century, mean
+#: ecliptic and equinox of J2000, valid 1800-2050 (Standish, "Keplerian
+#: Elements for Approximate Positions of the Major Planets", JPL Solar
+#: System Dynamics, Table 1). Columns: semi-major axis (AU), eccentricity,
+#: inclination (deg), mean longitude (deg), longitude of perihelion (deg),
+#: longitude of the ascending node (deg). "earth" is the Earth-Moon
+#: barycenter.
+_PLANET_ELEMENTS: dict[str, tuple[tuple[float, float], ...]] = {
+    "venus": (
+        (0.72333566, 0.00000390),
+        (0.00677672, -0.00004107),
+        (3.39467605, -0.00078890),
+        (181.97909950, 58517.81538729),
+        (131.60246718, 0.00268329),
+        (76.67984255, -0.27769418),
+    ),
+    "earth": (
+        (1.00000261, 0.00000562),
+        (0.01671123, -0.00004392),
+        (-0.00001531, -0.01294668),
+        (100.46457166, 35999.37244981),
+        (102.93768193, 0.32327364),
+        (0.0, 0.0),
+    ),
+    "mars": (
+        (1.52371034, 0.00001847),
+        (0.09339410, 0.00007882),
+        (1.84969142, -0.00813131),
+        (-4.55343205, 19140.30268499),
+        (-23.94362959, 0.44441088),
+        (49.55953891, -0.29257343),
+    ),
+    "jupiter": (
+        (5.20288700, -0.00011607),
+        (0.04838624, -0.00013253),
+        (1.30439695, -0.00183714),
+        (34.39644051, 3034.74612775),
+        (14.72847983, 0.21252668),
+        (100.47390909, 0.20469106),
+    ),
+}
+
+#: Gravitational parameter (m^3/s^2) and equatorial radius (m) of the bodies
+#: a transfer can depart from, for the parking-orbit injection delta-V.
+_DEPARTURE_BODIES = {
+    "earth": (MU_EARTH, R_EARTH),
+    "mars": (4.282837e13, 3396.2e3),
+}
+
+#: Altitude of the circular parking orbit assumed for injection delta-V (m).
+PARKING_ORBIT_ALTITUDE_M = 200e3
+
+
+def _days_since_j2000(epoch_iso: str) -> float:
+    """Days from J2000.0 (2000-01-01 12:00) to an ISO-8601 epoch.
+
+    A trailing "Z" is accepted and naive timestamps are taken as UTC, so
+    aware and naive epochs can be mixed.
+    """
+    dt = datetime.fromisoformat(str(epoch_iso).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return (dt - datetime(2000, 1, 1, 12, 0, 0, tzinfo=UTC)).total_seconds() / 86400.0
+
+
+def planet_heliocentric_state(
+    body: str, epoch_iso: str
+) -> tuple[list[float], list[float]]:
+    """Heliocentric position (m) and velocity (m/s) of a planet.
+
+    Evaluates the JPL approximate Keplerian elements (see
+    ``_PLANET_ELEMENTS``) at the epoch, solves Kepler's equation and rotates
+    the perifocal state into the mean ecliptic and equinox of J2000::
+
+        M = L - varpi,  E - e sin E = M,  omega = varpi - Omega
+        r_pf = a [cos E - e, sqrt(1 - e^2) sin E, 0]
+        v_pf = a n / (1 - e cos E) [-sin E, sqrt(1 - e^2) cos E, 0]
+        r = R3(-Omega) R1(-I) R3(-omega) r_pf
+
+    Accuracy is a few times 1e-4 AU in position for 1800-2050, which
+    places launch windows to within a day or two. UTC is used for the
+    dynamical time scale (a ~70 s difference, far below the model error).
+
+    Raises:
+        ValueError: For a body without elements.
+    """
+    key = body.lower()
+    if key not in _PLANET_ELEMENTS:
+        raise ValueError(
+            f"Unsupported body '{body}': elements are available for "
+            + ", ".join(sorted(_PLANET_ELEMENTS))
+        )
+    centuries = _days_since_j2000(epoch_iso) / 36525.0
+    a_au, ecc, inc, mean_lon, lon_peri, lon_node = (
+        value + rate * centuries for value, rate in _PLANET_ELEMENTS[key]
+    )
+    a = a_au * AU_M
+    inc, lon_node = math.radians(inc), math.radians(lon_node)
+    arg_peri = math.radians(lon_peri) - lon_node
+    mean_anomaly = math.remainder(math.radians(mean_lon - lon_peri), 2.0 * math.pi)
+
+    # Kepler's equation by Newton iteration (e < 0.1 here: converges fast).
+    ecc_anomaly = mean_anomaly + ecc * math.sin(mean_anomaly)
+    for _ in range(20):
+        step = (ecc_anomaly - ecc * math.sin(ecc_anomaly) - mean_anomaly) / (
+            1.0 - ecc * math.cos(ecc_anomaly)
+        )
+        ecc_anomaly -= step
+        if abs(step) < 1e-14:
+            break
+
+    cos_e, sin_e = math.cos(ecc_anomaly), math.sin(ecc_anomaly)
+    semi_minor_factor = math.sqrt(1.0 - ecc * ecc)
+    x_pf = a * (cos_e - ecc)
+    y_pf = a * semi_minor_factor * sin_e
+    e_dot = math.sqrt(MU_SUN / a**3) / (1.0 - ecc * cos_e)
+    vx_pf = -a * sin_e * e_dot
+    vy_pf = a * semi_minor_factor * cos_e * e_dot
+
+    cw, sw = math.cos(arg_peri), math.sin(arg_peri)
+    co, so = math.cos(lon_node), math.sin(lon_node)
+    ci, si = math.cos(inc), math.sin(inc)
+    # Columns of R3(-Omega) R1(-I) R3(-omega) that multiply x_pf and y_pf.
+    px, py, pz = cw * co - sw * so * ci, cw * so + sw * co * ci, sw * si
+    qx, qy, qz = -sw * co - cw * so * ci, -sw * so + cw * co * ci, cw * si
+
+    position = [x_pf * px + y_pf * qx, x_pf * py + y_pf * qy, x_pf * pz + y_pf * qz]
+    velocity = [
+        vx_pf * px + vy_pf * qx,
+        vx_pf * py + vy_pf * qy,
+        vx_pf * pz + vy_pf * qz,
+    ]
+    return position, velocity
 
 
 # ===========================================================================
@@ -910,10 +1234,21 @@ def porkchop_plot_analysis(
 
     A porkchop plot maps departure date vs. arrival date (or time of
     flight) with contours of characteristic energy C3 or delta-V.
-    Each cell solves Lambert's problem (Izzo) between the planets and
-    reports C3 = |v1 - v_planet|^2 at departure. Planetary orbits are
-    simplified to coplanar circles; production applications should use
-    JPL SPICE ephemerides.
+    Each cell solves Lambert's problem (Izzo) between the planets'
+    heliocentric positions and reports, at departure,
+
+    * ``departure_v_infinity_ms`` = ``|v1 - v_planet|`` and
+      ``c3_km2_s2`` = its square;
+    * ``delta_v_ms``: the injection burn from a circular parking orbit at
+      ``PARKING_ORBIT_ALTITUDE_M`` (200 km) around the departure body,
+      ``sqrt(v_inf^2 + 2 mu / r_p) - sqrt(mu / r_p)``;
+
+    and at arrival ``arrival_v_infinity_ms`` = ``|v2 - v_planet|``.
+
+    Planet positions come from :func:`planet_heliocentric_state` (JPL
+    approximate Keplerian elements: elliptical, inclined orbits at their
+    real phases), good to a day or two in the launch window. Production
+    applications should use JPL SPICE ephemerides.
 
     Args:
         departure_body: Name of the departure celestial body.
@@ -924,8 +1259,9 @@ def porkchop_plot_analysis(
         max_tof_days: Maximum allowed time of flight in days.
 
     Returns:
-        Dictionary containing the transfer grid, optimal transfer,
-        and summary statistics.
+        Dictionary containing the transfer grid, optimal transfer (minimum
+        departure C3 among cells with C3 < 100 km^2/s^2), and summary
+        statistics.
 
     Raises:
         ValueError: If a body other than Earth or Mars is requested.
@@ -940,91 +1276,53 @@ def porkchop_plot_analysis(
 
     # Default date ranges if not provided
     if departure_dates is None:
-        # Earth-Mars synodic period is ~26 months, sample over 2 years
+        # Around the late-2026 Earth-Mars launch window
         departure_dates = [
-            "2025-01-01T00:00:00",
-            "2025-03-01T00:00:00",
-            "2025-05-01T00:00:00",
-            "2025-07-01T00:00:00",
-            "2025-09-01T00:00:00",
-            "2025-11-01T00:00:00",
-            "2026-01-01T00:00:00",
-            "2026-03-01T00:00:00",
-            "2026-05-01T00:00:00",
-            "2026-07-01T00:00:00",
+            "2026-08-01T00:00:00",
             "2026-09-01T00:00:00",
+            "2026-10-01T00:00:00",
+            "2026-10-15T00:00:00",
             "2026-11-01T00:00:00",
+            "2026-11-15T00:00:00",
+            "2026-12-01T00:00:00",
+            "2026-12-15T00:00:00",
+            "2027-01-01T00:00:00",
         ]
 
     if arrival_dates is None:
-        # Generate arrival dates based on TOF constraints
         arrival_dates = [
-            "2025-06-01T00:00:00",
-            "2025-08-01T00:00:00",
-            "2025-10-01T00:00:00",
-            "2025-12-01T00:00:00",
-            "2026-02-01T00:00:00",
-            "2026-04-01T00:00:00",
-            "2026-06-01T00:00:00",
-            "2026-08-01T00:00:00",
-            "2026-10-01T00:00:00",
-            "2026-12-01T00:00:00",
-            "2027-02-01T00:00:00",
-            "2027-04-01T00:00:00",
+            "2027-05-01T00:00:00",
+            "2027-06-01T00:00:00",
+            "2027-07-01T00:00:00",
+            "2027-08-01T00:00:00",
+            "2027-09-01T00:00:00",
+            "2027-10-01T00:00:00",
+            "2027-11-01T00:00:00",
+            "2027-12-01T00:00:00",
         ]
 
-    # Simplified planetary positions (circular orbits for demonstration)
-    # In production, would use SPICE kernels or JPL ephemeris
-    earth_orbit_radius = 1.0  # AU
-    mars_orbit_radius = 1.524  # AU
-    earth_period_days = 365.25
-    mars_period_days = 686.98
-
-    mu_sun = 1.32712440018e20  # Sun's gravitational parameter (m^3/s^2)
-    au_m = 1.496e11
+    mu_sun = MU_SUN
+    mu_departure, radius_departure = _DEPARTURE_BODIES[departure_body.lower()]
+    r_park = radius_departure + PARKING_ORBIT_ALTITUDE_M
 
     def get_planet_state(body: str, date_iso: str) -> tuple[list[float], list[float]]:
-        """Simplified heliocentric position/velocity (circular, coplanar orbit)."""
-        try:
-            dt = datetime.fromisoformat(date_iso.replace("Z", "+00:00"))
-        except Exception:
-            dt = datetime.fromisoformat(date_iso)
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(UTC).replace(tzinfo=None)
-
-        days_since_j2000 = (dt - datetime(2000, 1, 1, 12, 0, 0)).total_seconds() / 86400
-
-        if body.lower() == "mars":
-            radius_au, period_days = mars_orbit_radius, mars_period_days
-        else:
-            radius_au, period_days = earth_orbit_radius, earth_period_days
-
-        mean_anomaly = 2 * math.pi * days_since_j2000 / period_days
-        r_m = radius_au * au_m
-        v_circ = math.sqrt(mu_sun / r_m)
-        position = [r_m * math.cos(mean_anomaly), r_m * math.sin(mean_anomaly), 0.0]
-        velocity = [
-            -v_circ * math.sin(mean_anomaly),
-            v_circ * math.cos(mean_anomaly),
-            0.0,
-        ]
-        return position, velocity
+        """Heliocentric ecliptic position/velocity from Keplerian elements."""
+        return planet_heliocentric_state(body, date_iso)
 
     # Generate porkchop data grid
     porkchop_data = []
 
     for dep_date in departure_dates:
         for arr_date in arrival_dates:
-            dep_dt = datetime.fromisoformat(dep_date.replace("Z", "+00:00"))
-            arr_dt = datetime.fromisoformat(arr_date.replace("Z", "+00:00"))
-            tof_days = (arr_dt - dep_dt).total_seconds() / 86400
+            # Naive and "Z"/offset timestamps may be mixed (both taken as UTC).
+            tof_days = _days_since_j2000(arr_date) - _days_since_j2000(dep_date)
 
             # Filter by TOF constraints
             if tof_days < min_tof_days or tof_days > max_tof_days:
                 continue
 
             r1, v_dep_planet = get_planet_state(departure_body, dep_date)
-            r2, _ = get_planet_state(arrival_body, arr_date)
+            r2, v_arr_planet = get_planet_state(arrival_body, arr_date)
 
             try:
                 lambert_result = solve_lambert(r1, r2, tof_days * 86400, mu_sun)
@@ -1038,13 +1336,25 @@ def porkchop_plot_analysis(
                 # Characteristic energy C3 = v_inf^2 (km^2/s^2)
                 c3 = (v_inf_mag / 1000) ** 2
 
+                v2 = lambert_result["v2_ms"]
+                v_inf_arrival = vector_magnitude(
+                    [v2[i] - v_arr_planet[i] for i in range(3)]
+                )
+                # Injection burn from the circular parking orbit (patched
+                # conic): hyperbola periapsis speed minus circular speed.
+                injection_dv = math.sqrt(
+                    v_inf_mag**2 + 2.0 * mu_departure / r_park
+                ) - math.sqrt(mu_departure / r_park)
+
                 porkchop_data.append(
                     {
                         "departure_date": dep_date,
                         "arrival_date": arr_date,
                         "time_of_flight_days": tof_days,
                         "c3_km2_s2": c3,
-                        "delta_v_ms": v_inf_mag,
+                        "departure_v_infinity_ms": v_inf_mag,
+                        "arrival_v_infinity_ms": v_inf_arrival,
+                        "delta_v_ms": injection_dv,
                         "departure_position_m": r1,
                         "arrival_position_m": r2,
                         "transfer_feasible": c3 < 100.0,  # Reasonable C3 limit
@@ -1059,6 +1369,8 @@ def porkchop_plot_analysis(
                         "arrival_date": arr_date,
                         "time_of_flight_days": tof_days,
                         "c3_km2_s2": None,
+                        "departure_v_infinity_ms": None,
+                        "arrival_v_infinity_ms": None,
                         "delta_v_ms": None,
                         "departure_position_m": r1,
                         "arrival_position_m": r2,
@@ -1113,7 +1425,17 @@ def porkchop_plot_analysis(
             "max_tof_days": max_tof_days,
             "max_feasible_c3_km2_s2": 100.0,
         },
-        "note": "Simplified analysis using circular planetary orbits. Use SPICE kernels for production applications.",
+        "delta_v_definition": (
+            "delta_v_ms is the injection burn from a "
+            f"{PARKING_ORBIT_ALTITUDE_M / 1000:.0f} km circular parking orbit "
+            f"around {departure_body}; departure_v_infinity_ms is the "
+            "hyperbolic excess speed (C3 is its square)."
+        ),
+        "note": (
+            "Planet positions from JPL approximate Keplerian elements "
+            "(heliocentric ecliptic J2000, valid 1800-2050). Use SPICE "
+            "kernels for production applications."
+        ),
     }
 
 
@@ -1125,100 +1447,42 @@ def porkchop_plot_analysis(
 def get_ephemeris_position(
     body: str, epoch_utc: str, frame: str = "J2000"
 ) -> dict[str, Any]:
-    """Get the heliocentric position and velocity of a celestial body.
+    """Get the heliocentric position and velocity of a planet.
 
-    This is a simplified implementation that models planetary orbits as
-    circles with constant angular velocity.  For production mission
-    design, use SPICE kernels via ``spiceypy``.
+    Uses :func:`planet_heliocentric_state`: JPL approximate Keplerian
+    elements (elliptical, inclined orbits; a few 1e-4 AU for 1800-2050) in
+    the mean ecliptic and equinox of J2000.  For production mission design,
+    use SPICE kernels via ``spiceypy``.
 
     Args:
         body: Celestial body name (``"Earth"``, ``"Mars"``, ``"Venus"``,
             or ``"Jupiter"``).
         epoch_utc: UTC epoch in ISO-8601 format.
-        frame: Reference frame identifier (default ``"J2000"``).
+        frame: Reference frame identifier echoed in the result (the
+            vectors are always heliocentric ecliptic J2000).
 
     Returns:
         Dictionary with position (m), velocity (m/s), accuracy level,
         and SPICE recommendations.
     """
-    # Import required for date parsing
-    import datetime
-
-    try:
-        dt = datetime.datetime.fromisoformat(epoch_utc.replace("Z", "+00:00"))
-    except Exception:
-        dt = datetime.datetime.fromisoformat(epoch_utc)
-
-    # Days since J2000.0 epoch
-    j2000 = datetime.datetime(2000, 1, 1, 12, 0, 0)
-    days_since_j2000 = (dt - j2000).total_seconds() / 86400
-
-    # Simplified planetary orbital elements (circular orbits)
-    orbital_data = {
-        "earth": {
-            "semi_major_axis_au": 1.0,
-            "period_days": 365.25,
-            "inclination_deg": 0.0,
-        },
-        "mars": {
-            "semi_major_axis_au": 1.524,
-            "period_days": 686.98,
-            "inclination_deg": 1.85,
-        },
-        "venus": {
-            "semi_major_axis_au": 0.723,
-            "period_days": 224.70,
-            "inclination_deg": 3.39,
-        },
-        "jupiter": {
-            "semi_major_axis_au": 5.204,
-            "period_days": 4332.82,
-            "inclination_deg": 1.30,
-        },
-    }
-
-    body_lower = body.lower()
-    if body_lower not in orbital_data:
+    if body.lower() not in _PLANET_ELEMENTS:
         return {
             "error": f"Body '{body}' not supported in simplified ephemeris",
-            "supported_bodies": list(orbital_data.keys()),
+            "supported_bodies": sorted(_PLANET_ELEMENTS),
             "recommendation": "Use SPICE kernels with spiceypy for accurate ephemeris data",
         }
 
-    data = orbital_data[body_lower]
-
-    # Calculate mean anomaly
-    mean_anomaly = 2 * math.pi * days_since_j2000 / data["period_days"]
-
-    # Position in heliocentric frame (simplified circular orbit)
-    r_au = data["semi_major_axis_au"]
-    x_au = r_au * math.cos(mean_anomaly)
-    y_au = r_au * math.sin(mean_anomaly)
-    z_au = 0.0  # Simplified: ignore inclination
-
-    # Convert to meters
-    AU_TO_M = 1.496e11
-    position_m = [x_au * AU_TO_M, y_au * AU_TO_M, z_au * AU_TO_M]
-
-    # Velocity (circular orbit)
-    mu_sun = 1.32712440018e20  # m³/s²
-    r_m = r_au * AU_TO_M
-    v_circular = math.sqrt(mu_sun / r_m)  # m/s
-
-    velocity_ms = [
-        -v_circular * math.sin(mean_anomaly),
-        v_circular * math.cos(mean_anomaly),
-        0.0,
-    ]
+    position_m, velocity_ms = planet_heliocentric_state(body, epoch_utc)
 
     return {
         "body": body,
         "epoch_utc": epoch_utc,
         "frame": frame,
+        "reference_plane": "heliocentric mean ecliptic and equinox of J2000",
         "position_m": position_m,
         "velocity_ms": velocity_ms,
         "accuracy": "low",
-        "model": "circular_orbit_approximation",
+        "model": "jpl_approximate_keplerian_elements",
         "warning": "This is a simplified model. Use SPICE kernels for mission-critical applications.",
         "spice_recommendation": {
             "kernels_needed": ["de430.bsp", "pck00010.tpc", "naif0012.tls"],

@@ -33,6 +33,7 @@ WARNING: This module is for educational and research purposes only.
 Do NOT use for real flight planning, navigation, or aircraft operations.
 """
 
+import math
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from typing import Any
@@ -190,6 +191,25 @@ def simple_gradient_descent(
 # ===========================================================================
 
 
+#: Simulation time limit used by the optimizers and the sensitivity analysis:
+#: the simulator's maximum, so a candidate's "max altitude" is its apogee and
+#: not the altitude at the trajectory tool's shorter default cut-off (a
+#: sounding rocket is still climbing at 300 s).
+OPTIMIZER_MAX_TIME_S = 3600.0
+
+_INV_GOLDEN_RATIO = (math.sqrt(5.0) - 1.0) / 2.0
+
+
+def _golden_section_iterations(
+    width: float, tolerance: float, max_iterations: int
+) -> int:
+    """Interval reductions golden-section search needs to reach ``tolerance``."""
+    if not width > tolerance:
+        return 0
+    needed = math.ceil(math.log(tolerance / width) / math.log(_INV_GOLDEN_RATIO))
+    return min(max_iterations, needed)
+
+
 def optimize_launch_angle(
     geometry: RocketGeometry,
     objective: str = "max_altitude",
@@ -197,17 +217,25 @@ def optimize_launch_angle(
 ) -> TrajectoryOptimizationResult:
     """Optimize the launch angle by golden-section search (0.1 deg tolerance).
 
-    Each candidate is simulated with the default trajectory settings
-    (``dt_s=0.1``, ``max_time_s=300``).
+    Each candidate is simulated with ``dt_s=0.1`` for up to
+    ``OPTIMIZER_MAX_TIME_S`` (the simulator's limit), so the altitude
+    objective is the apogee rather than the altitude at a shorter cut-off.
 
     Args:
         geometry: Rocket geometry and properties.
-        objective: ``"max_altitude"``, or ``"max_range"`` (accepted, but
-            downrange is not modelled, so every angle scores zero).
+        objective: ``"max_altitude"`` (apogee, m) or ``"max_range"``
+            (downrange distance at the return to launch altitude, m; the
+            flight is integrated to impact). Thrust points along the launch
+            angle for the first 5 s and vertically after that, so range
+            comes from the horizontal velocity gained early on.
         angle_bounds: ``(min_angle_deg, max_angle_deg)``.
 
     Returns:
-        Optimization result with the trajectory at the optimal angle.
+        Optimization result with the trajectory at the optimal angle
+        (launch to just past apogee). ``optimal_objective`` is the apogee or
+        the range in meters. The search assumes one optimum in the interval
+        and never evaluates the bounds themselves, so an optimum at a bound
+        is returned within the 0.1 deg tolerance of it.
 
     Raises:
         ValueError: For an unknown objective, non-finite bounds or invalid
@@ -217,13 +245,17 @@ def optimize_launch_angle(
         geometry, _native_atmosphere(), objective, angle_bounds[0], angle_bounds[1]
     )
 
-    final_trajectory = rocket_3dof_trajectory(geometry, launch_angle_deg=optimal_angle)
+    final_trajectory = rocket_3dof_trajectory(
+        geometry, max_time_s=OPTIMIZER_MAX_TIME_S, launch_angle_deg=optimal_angle
+    )
     final_performance = analyze_rocket_performance(final_trajectory)
 
     return TrajectoryOptimizationResult(
         optimal_parameters={"launch_angle_deg": optimal_angle},
         optimal_objective=-optimal_value,  # Convert back to positive
-        iterations=50,  # Approximation
+        iterations=_golden_section_iterations(
+            abs(angle_bounds[1] - angle_bounds[0]), tolerance=0.1, max_iterations=50
+        ),
         converged=True,
         trajectory_points=final_trajectory,
         performance=final_performance,
@@ -240,15 +272,19 @@ def optimize_thrust_profile(
     """Optimize a segmented thrust profile at fixed burn time and total impulse.
 
     Each of ``n_segments`` equal-length segments gets a constant thrust with
-    a multiplier in ``[0.1, 3.0]`` (relative to the average thrust); the
-    step curve is scaled so it delivers exactly ``total_impulse_target``.
+    search multiplier in ``[0.1, 3.0]``; the step curve is scaled so it
+    delivers exactly ``total_impulse_target``, which makes a segment's
+    thrust ``multiplier_i / mean(multipliers)`` times the average thrust
+    ``total_impulse_target / burn_time_s``. That ratio (not the raw search
+    variable) is what ``thrust_mult_seg_<i>`` reports; it lies between
+    ``0.1 n / (0.1 + 3 (n - 1))`` and ``3 n / (3 + 0.1 (n - 1))``.
     The search starts from constant thrust and takes projected steepest
     descent steps with a backtracking line search on the objective
     normalized by its starting value, accepting only improvements, so the
     result is never worse than constant thrust (``initial_objective``).
-    Candidates and the final trajectory use the default simulation settings
-    (``dt_s=0.1``, ``max_time_s=300``), so ``optimal_objective`` is the
-    returned trajectory's metric.
+    Candidates and the final trajectory use ``dt_s=0.1`` and
+    ``max_time_s=OPTIMIZER_MAX_TIME_S``, so ``optimal_objective`` is the
+    returned trajectory's metric and the altitude is the apogee.
 
     Args:
         geometry: Base rocket geometry (its thrust curve is replaced).
@@ -262,7 +298,8 @@ def optimize_thrust_profile(
 
     Returns:
         Optimization result; ``optimal_parameters`` holds one
-        ``thrust_mult_seg_<i>`` per segment plus the final ``thrust_curve``
+        ``thrust_mult_seg_<i>`` per segment (segment thrust divided by the
+        average thrust; they average to 1) plus the final ``thrust_curve``
         (``[t, thrust]`` pairs; consecutive segments share a time, a step).
 
     Raises:
@@ -292,11 +329,17 @@ def optimize_thrust_profile(
         cd=geometry.cd,
         thrust_curve=final_thrust_curve,
     )
-    final_trajectory = rocket_3dof_trajectory(final_geometry)
+    final_trajectory = rocket_3dof_trajectory(
+        final_geometry, max_time_s=OPTIMIZER_MAX_TIME_S
+    )
     final_performance = analyze_rocket_performance(final_trajectory)
 
+    # The curve is normalized to the impulse target, so thrust relative to
+    # the average is multiplier / mean(multipliers), not the raw multiplier.
+    mean_multiplier = sum(multipliers) / len(multipliers)
     optimal_params: dict[str, Any] = {
-        f"thrust_mult_seg_{i + 1}": mult for i, mult in enumerate(multipliers)
+        f"thrust_mult_seg_{i + 1}": mult / mean_multiplier
+        for i, mult in enumerate(multipliers)
     }
     optimal_params["thrust_curve"] = final_thrust_curve
 
@@ -406,7 +449,10 @@ def trajectory_sensitivity_analysis(
     For each variation, ``sensitivity`` is the elasticity
     ``percent_change_objective / percent_change_param``. Percent changes
     relative to a zero baseline are undefined and reported as ``None`` (as
-    is the sensitivity then), so the result never contains NaN/Infinity.
+    is the sensitivity then), so the result never contains NaN/Infinity. A
+    variation equal to the baseline value is 0/0 and also reported as
+    ``None``. Simulations run for up to ``OPTIMIZER_MAX_TIME_S`` so that
+    ``max_altitude`` is the apogee.
 
     Args:
         base_geometry: Baseline rocket geometry
@@ -436,7 +482,9 @@ def trajectory_sensitivity_analysis(
         )
     metric = _SENSITIVITY_OBJECTIVES[objective]
 
-    baseline_performance, _ = simulate_rocket(base_geometry)
+    baseline_performance, _ = simulate_rocket(
+        base_geometry, max_time_s=OPTIMIZER_MAX_TIME_S
+    )
     baseline_value = getattr(baseline_performance, metric)
 
     sensitivity_results = {}
@@ -449,7 +497,9 @@ def trajectory_sensitivity_analysis(
             modified_geometry = replace(base_geometry, **{param_name: variation})
 
             try:
-                performance, _ = simulate_rocket(modified_geometry)
+                performance, _ = simulate_rocket(
+                    modified_geometry, max_time_s=OPTIMIZER_MAX_TIME_S
+                )
             except Exception as e:
                 param_results.append(
                     {
@@ -463,9 +513,9 @@ def trajectory_sensitivity_analysis(
             current_value = getattr(performance, metric)
             percent_change_param = _percent_change(variation, base_param)
             percent_change_objective = _percent_change(current_value, baseline_value)
-            if percent_change_param == 0:
-                sensitivity = 0
-            elif percent_change_param is None or percent_change_objective is None:
+            if not percent_change_param or percent_change_objective is None:
+                # Zero baseline (undefined percent change) or a variation
+                # equal to the baseline (0/0): no elasticity to report.
                 sensitivity = None
             else:
                 sensitivity = percent_change_objective / percent_change_param

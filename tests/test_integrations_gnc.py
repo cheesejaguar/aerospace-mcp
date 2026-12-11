@@ -128,11 +128,11 @@ class TestOptimizerRegressions:
         iterations always equalled params.generations."""
         params = GeneticAlgorithmParams(population_size=10, generations=200)
         # Zero thrust is optimal: no improvement after generation 1, so the
-        # run stops after 1 + 21 generations.
+        # run stops after 1 + STAGNATION_LIMIT (20) generations.
         r = GeneticAlgorithm(params, rng=random.Random(2)).optimize(
             _waypoints(thrust_n=(0, 0, 0)), self.objective, self.constraints
         )
-        assert (r.converged, r.iterations) == (True, 22)
+        assert (r.converged, r.iterations) == (True, 21)
 
         short = GeneticAlgorithmParams(population_size=10, generations=3)
         r = GeneticAlgorithm(short, rng=random.Random(2)).optimize(

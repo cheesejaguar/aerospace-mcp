@@ -134,6 +134,7 @@ fn thrust_at_time(thrust_curve: Option<Vec<Vec<f64>>>, time_s: f64) -> PyResult<
 struct PyRocketTrajectory {
     points: Vec<TrajectoryPoint>,
     performance: Performance,
+    summary: rocket::SimSummary,
 }
 
 #[pymethods]
@@ -158,6 +159,27 @@ impl PyRocketTrajectory {
         performance_tuple(&self.performance)
     }
 
+    /// Thrust exceeded weight at some point, so the vehicle left the pad.
+    fn lifted_off(&self) -> bool {
+        self.summary.lifted_off
+    }
+
+    /// The vehicle started descending before the simulation stopped. False
+    /// when `max_time_s` ended the flight while it was still climbing.
+    fn apogee_reached(&self) -> bool {
+        self.summary.apogee_reached
+    }
+
+    /// With `run_to_impact`: the vehicle came back to launch altitude.
+    fn landed(&self) -> bool {
+        self.summary.landed
+    }
+
+    /// Horizontal distance travelled (m); the impact point when `landed`.
+    fn downrange_m(&self) -> f64 {
+        self.summary.downrange_m
+    }
+
     /// Every sample as 9-tuples in `RocketTrajectoryPoint` field order.
     fn points(&self) -> Vec<PointTuple> {
         self.points.iter().map(point_tuple).collect()
@@ -167,7 +189,7 @@ impl PyRocketTrajectory {
 /// Simulate a 3-DOF ascent and analyze it in one call; returns a
 /// `RocketTrajectory`.
 #[pyfunction]
-#[pyo3(signature = (geometry, atmosphere, dt_s=0.1, max_time_s=300.0, launch_angle_deg=90.0))]
+#[pyo3(signature = (geometry, atmosphere, dt_s=0.1, max_time_s=300.0, launch_angle_deg=90.0, run_to_impact=false))]
 fn simulate_rocket(
     py: Python<'_>,
     geometry: GeometryArg,
@@ -175,6 +197,7 @@ fn simulate_rocket(
     dt_s: f64,
     max_time_s: f64,
     launch_angle_deg: f64,
+    run_to_impact: bool,
 ) -> PyResult<PyRocketTrajectory> {
     let geometry = Geometry::try_from(geometry)?;
     let atm = &atmosphere.0;
@@ -182,11 +205,15 @@ fn simulate_rocket(
         dt_s,
         max_time_s,
         launch_angle_deg,
+        run_to_impact,
     };
     py.detach(|| {
-        rocket::simulate(&geometry, atm, &opts).map(|points| PyRocketTrajectory {
-            performance: rocket::analyze(&points),
-            points,
+        rocket::simulate_with_summary(&geometry, atm, &opts).map(|(points, summary)| {
+            PyRocketTrajectory {
+                performance: rocket::analyze(&points),
+                points,
+                summary,
+            }
         })
     })
     .map_err(value_error)
@@ -210,6 +237,7 @@ fn rocket_trajectory(
         dt_s,
         max_time_s,
         launch_angle_deg,
+        run_to_impact: false,
     };
     let points = py
         .detach(|| rocket::simulate(&geometry, atm, &opts))
@@ -444,10 +472,17 @@ fn propagate_j2(
 }
 
 /// `[(latitude_deg, longitude_deg, altitude_m), ...]` for inertial positions
-/// at `elapsed_s` seconds after the first sample.
+/// at `elapsed_s` seconds after the first sample; `gmst0_rad` is the
+/// Greenwich Mean Sidereal Time at the first sample (0 measures longitude
+/// from the inertial x-axis instead of from Greenwich).
 #[pyfunction]
-fn ground_track(positions_m: Vec<Vec3>, elapsed_s: Vec<f64>) -> PyResult<Vec<(f64, f64, f64)>> {
-    orbit::ground_track(&positions_m, &elapsed_s).map_err(value_error)
+#[pyo3(signature = (positions_m, elapsed_s, gmst0_rad=0.0))]
+fn ground_track(
+    positions_m: Vec<Vec3>,
+    elapsed_s: Vec<f64>,
+    gmst0_rad: f64,
+) -> PyResult<Vec<(f64, f64, f64)>> {
+    orbit::ground_track(&positions_m, &elapsed_s, gmst0_rad).map_err(value_error)
 }
 
 /// `(delta_v1, delta_v2, total_delta_v, transfer_time_s, transfer_semi_major_axis_m)`.

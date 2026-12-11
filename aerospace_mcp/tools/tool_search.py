@@ -313,9 +313,10 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Generate airfoil polar data (CL, CD, CM vs alpha)",
         category="aerodynamics",
         parameters={
-            "airfoil": "Airfoil name (e.g., 'naca0012', 'naca2412')",
-            "reynolds": "Reynolds number",
-            "alpha_range": "Range of angles of attack [start, end, step]",
+            "airfoil_name": "Airfoil name (e.g., 'NACA0012', 'NACA2412')",
+            "reynolds_number": "Reynolds number",
+            "mach_number": "Mach number (< 0.9)",
+            "alpha_range_deg": "List of the angles of attack to evaluate (deg)",
         },
         keywords=[
             "airfoil",
@@ -331,14 +332,11 @@ TOOL_REGISTRY: list[ToolMetadata] = [
     ),
     ToolMetadata(
         name="calculate_stability_derivatives",
-        description="Calculate longitudinal stability derivatives for an aircraft",
+        description="Calculate wing-alone longitudinal stability derivatives (CL_alpha, CM_alpha)",
         category="aerodynamics",
         parameters={
-            "wing_area_m2": "Wing reference area in m^2",
-            "wing_span_m": "Wing span in meters",
-            "mac_m": "Mean aerodynamic chord in meters",
-            "cl_alpha": "Lift curve slope per radian",
-            "cm_alpha": "Pitching moment slope per radian",
+            "wing_config": "Wing geometry: span_m, chord_root_m, chord_tip_m, sweep_deg, dihedral_deg, twist_deg, airfoil_root, airfoil_tip",
+            "flight_conditions": "alpha_deg (single angle), mach, x_ref_mac (moment reference, fraction of MAC)",
         },
         keywords=[
             "stability",
@@ -716,7 +714,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
     # ===== GNC (Guidance, Navigation, Control) Tools =====
     ToolMetadata(
         name="kalman_filter_state_estimation",
-        description="Extended Kalman Filter for aircraft/spacecraft state estimation from noisy sensor measurements",
+        description="Kalman filter for aircraft/spacecraft state estimation from noisy sensor measurements (linear models; extended Kalman filter for the two-body orbital model)",
         category="gnc",
         parameters={
             "initial_state": "Initial state vector estimate",

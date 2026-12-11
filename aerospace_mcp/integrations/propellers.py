@@ -112,7 +112,8 @@ DEFAULT_BEMT_ELEMENTS = 40
 # Common propellers with basic aerodynamic characteristics.
 # activity_factor: integrated blade width parameter (dimensionless, ~50-200).
 # cl_design / cd_design: blade section lift/drag coefficients at design point.
-# efficiency_max: peak propulsive efficiency (eta = J * CT / CP).
+# efficiency_max: peak propulsive efficiency (eta = J * CT / CP) of this
+#   entry in the module's own BEMT model (a test keeps the two in step).
 PROPELLER_DATABASE = {
     "APC_10x7": {
         "diameter_m": 0.254,  # 10 inches
@@ -121,7 +122,7 @@ PROPELLER_DATABASE = {
         "activity_factor": 100,
         "cl_design": 0.5,
         "cd_design": 0.02,
-        "efficiency_max": 0.82,
+        "efficiency_max": 0.77,
     },
     "APC_12x8": {
         "diameter_m": 0.305,  # 12 inches
@@ -130,7 +131,7 @@ PROPELLER_DATABASE = {
         "activity_factor": 110,
         "cl_design": 0.5,
         "cd_design": 0.02,
-        "efficiency_max": 0.84,
+        "efficiency_max": 0.76,
     },
     "APC_15x10": {
         "diameter_m": 0.381,  # 15 inches
@@ -139,7 +140,7 @@ PROPELLER_DATABASE = {
         "activity_factor": 120,
         "cl_design": 0.5,
         "cd_design": 0.02,
-        "efficiency_max": 0.85,
+        "efficiency_max": 0.75,
     },
     "MULTISTAR_8045": {
         "diameter_m": 0.203,  # 8 inches
@@ -148,7 +149,7 @@ PROPELLER_DATABASE = {
         "activity_factor": 90,
         "cl_design": 0.6,
         "cd_design": 0.025,
-        "efficiency_max": 0.75,
+        "efficiency_max": 0.69,
     },
 }
 
@@ -623,8 +624,10 @@ def propeller_bemt_analysis(
     ``cd_design`` (``_section_coefficients``).  Mach and Reynolds number
     effects on the sections are not modelled.
 
-    Typical results for small propellers: static figure of merit 0.6-0.75,
-    peak efficiency 0.6-0.75, zero thrust slightly above J = p/D.
+    Typical results for small propellers: static figure of merit 0.55-0.7,
+    peak efficiency 0.65-0.78, zero thrust near J = 1.3 p/D (the pitch is
+    referenced to the blade's design-lift attitude, about 5 deg above its
+    zero-lift line).
 
     Args:
         geometry: Propeller geometry parameters

@@ -108,37 +108,44 @@ AIRFOIL_DATABASE = {
         "alpha_stall_deg": 15.0,
         "cm0": 0.0,  # symmetric airfoil
     },
+    # cl0 and cm0 of the NACA 4-digit entries are the thin-airfoil values of
+    # their mean lines (alpha_L0 = -2.08, -4.15, -6.23 deg; the same theory
+    # ``_naca4_coefficients`` applies to every other NACA 4-digit name), so
+    # e.g. NACA4412 and NACA4413 no longer differ by 14% in lift.  The
+    # earlier hand-entered values were 12-28% low for 4412 and 6412.
     "NACA2412": {
         "cl_alpha": 6.28,
-        "cl0": 0.25,  # zero-angle lift coefficient (cambered)
+        "cl0": 0.228,  # 2% camber: alpha_L0 = -2.08 deg
         "cd0": 0.007,
         "cl_max": 1.6,
         "alpha_stall_deg": 16.0,
-        "cm0": -0.05,
+        "cm0": -0.053,
     },
     "NACA4412": {
         "cl_alpha": 6.28,
-        "cl0": 0.40,  # zero-angle lift coefficient (4% camber)
+        "cl0": 0.455,  # 4% camber: alpha_L0 = -4.15 deg
         "cd0": 0.008,
         "cl_max": 1.7,
         "alpha_stall_deg": 17.0,
-        "cm0": -0.08,
+        "cm0": -0.106,
     },
     "NACA6412": {
         "cl_alpha": 6.28,
-        "cl0": 0.55,  # zero-angle lift coefficient (6% camber)
+        "cl0": 0.683,  # 6% camber: alpha_L0 = -6.23 deg
         "cd0": 0.007,
         "cl_max": 1.8,
         "alpha_stall_deg": 18.0,
-        "cm0": -0.12,
+        "cm0": -0.159,
     },
     "CLARKY": {
         "cl_alpha": 6.0,
-        "cl0": 0.30,  # zero-angle lift coefficient (cambered)
+        # Clark Y (3.4% camber): alpha_L0 about -3.7 deg from the chord line
+        # and cm_c/4 about -0.083 (panel/boundary-layer results at Re ~3e6).
+        "cl0": 0.39,
         "cd0": 0.008,
         "cl_max": 1.5,
         "alpha_stall_deg": 14.0,
-        "cm0": -0.06,
+        "cm0": -0.083,
     },
 }
 
@@ -167,7 +174,9 @@ class AirfoilPoint(BaseModel):
 class WingGeometry(BaseModel):
     """Wing planform geometry definition."""
 
-    span_m: float = Field(..., gt=0, description="Wing span in meters")
+    span_m: float = Field(
+        ..., gt=0, description="Wing span in meters (projected, tip to tip)"
+    )
     chord_root_m: float = Field(..., gt=0, description="Root chord in meters")
     chord_tip_m: float = Field(..., gt=0, description="Tip chord in meters")
     sweep_deg: float = Field(
@@ -426,16 +435,29 @@ def _wing_lift_slope(geometry: WingGeometry, mach: float, cl_alpha_2d: float):
                                        (1 + tan^2(L_c/2) / beta^2) + 4))
 
     with beta = sqrt(1 - M^2), kappa = cl_alpha / (2 pi) and the half-chord
-    sweep L_c/2; multiplied by cos^2(dihedral).  AR 8 rectangular wing with
-    2*pi sections: 4.91 / rad unswept, 4.20 at 35 deg and 3.73 at 45 deg.
+    sweep L_c/2.  AR 8 rectangular wing with 2*pi sections: 4.91 / rad
+    unswept, 4.20 at 35 deg and 3.73 at 45 deg.
+
+    Dihedral G: ``span_m`` is the projected span (the usual meaning of
+    span, and what the vortex-lattice path uses), so the panels are a flat
+    wing of span b / cos G, area S / cos G and aspect ratio A / cos G.
+    Each panel sees the normal component of the angle of attack, alpha
+    cos G, and only cos G of its lift is vertical.  Referred to the
+    projected area S that gives::
+
+        CL_alpha = CL_alpha_flat(A / cos G) * cos G
+
+    (the textbook cos^2 G applies when the true panel area is the
+    reference).  About -2.6% at 15 deg for AR 8, against -6.7% for cos^2 G.
     """
     pf = _planform(geometry)
-    A = pf["AR"]
+    cos_dihedral = math.cos(math.radians(geometry.dihedral_deg))
+    A = pf["AR"] / cos_dihedral
     beta = math.sqrt(1 - mach**2)
     kappa = cl_alpha_2d / (2 * math.pi)
     root = math.sqrt((A * beta / kappa) ** 2 * (1 + pf["tan_c2"] ** 2 / beta**2) + 4)
     cl_alpha = 2 * math.pi * A / (2 + root)
-    return cl_alpha * math.cos(math.radians(geometry.dihedral_deg)) ** 2
+    return cl_alpha * cos_dihedral
 
 
 def _twist_moment(geometry: WingGeometry, cl_alpha_3d: float) -> float:
@@ -557,7 +579,8 @@ def _simple_wing_analysis(
 
     - Lift slope: Helmbold-Diederich (DATCOM) with the half-chord sweep,
       Prandtl-Glauert compressibility inside the formula (beta), section
-      slope from the airfoils and a cos^2(dihedral) factor.
+      slope from the airfoils and the dihedral correction of
+      ``_wing_lift_slope`` (projected span).
     - Lift: ``CL = CL_alpha (alpha - alpha_0L)``, the zero-lift angle from
       the blended sections plus a linear-twist correction; the curve rounds
       off to ``CL_max = 0.9 cl_max cos(L_c/4)`` and blends into a
@@ -1125,7 +1148,7 @@ def estimate_wing_area(geometry: WingGeometry) -> dict[str, float]:
     Returns:
         Dictionary with ``wing_area_m2``, ``aspect_ratio``,
         ``taper_ratio``, ``mean_aerodynamic_chord_m``,
-        ``sweep_MAC_deg``, and ``span_m``.
+        ``sweep_half_chord_deg``, and ``span_m``.
     """
     # Trapezoidal wing area: S = b * (c_root + c_tip) / 2
     S = geometry.span_m * (geometry.chord_root_m + geometry.chord_tip_m) / 2
@@ -1144,9 +1167,15 @@ def estimate_wing_area(geometry: WingGeometry) -> dict[str, float]:
         / (1 + taper_ratio)
     )
 
-    # Sweep of mean aerodynamic chord (approximate for trapezoidal wing)
-    sweep_MAC_deg = geometry.sweep_deg - float(
-        np.degrees(np.arctan(4 / AR * (0.25) * (1 - taper_ratio) / (1 + taper_ratio)))
+    # Half-chord sweep from the quarter-chord sweep (Raymer / DATCOM):
+    # tan(L_c/2) = tan(L_c/4) - (1 / AR) * (1 - lambda) / (1 + lambda).
+    # The conversion is between tangents; subtracting the angles themselves
+    # is off by about 0.9 deg at 30 deg of sweep.
+    sweep_half_chord_deg = math.degrees(
+        math.atan(
+            math.tan(math.radians(geometry.sweep_deg))
+            - (1 / AR) * (1 - taper_ratio) / (1 + taper_ratio)
+        )
     )
 
     return {
@@ -1154,6 +1183,6 @@ def estimate_wing_area(geometry: WingGeometry) -> dict[str, float]:
         "aspect_ratio": AR,
         "taper_ratio": taper_ratio,
         "mean_aerodynamic_chord_m": MAC,
-        "sweep_MAC_deg": sweep_MAC_deg,
+        "sweep_half_chord_deg": sweep_half_chord_deg,
         "span_m": geometry.span_m,
     }

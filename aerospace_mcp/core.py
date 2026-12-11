@@ -730,6 +730,66 @@ def _cruise_tas_kts(fgen: Any, cruise_alt_ft: float, dt: int) -> float:
     return float(frame["groundspeed"].mean())
 
 
+# A climb profile may end this far above the requested cruise altitude (one
+# simulation step of climb) before it counts as overshooting it.
+_CLIMB_OVERSHOOT_TOLERANCE_FT = 500.0
+
+
+def _limit_climb_to_altitude(
+    climb: _Profile, cruise_alt_ft: float
+) -> tuple[_Profile, float | None]:
+    """Cut a climb profile off at the requested cruise altitude.
+
+    OpenAP's climb generator switches from constant CAS to constant Mach at
+    the crossover altitude (about 30,000 ft for airliners) and only then
+    checks the cruise altitude, so for a cruise altitude *below* the
+    crossover it keeps climbing to the crossover regardless.  Using that
+    profile unchanged reports the same long climb for every low cruise
+    altitude.  This cuts the profile where it first reaches
+    ``cruise_alt_ft`` (interpolating the last sample) and returns the
+    airspeed there.
+
+    Below the crossover the aircraft is CAS-limited: flying the cruise
+    *Mach* at 10,000 ft would mean about 440 KCAS, far beyond any
+    airliner's VMO, so the level segment is flown at the climb schedule's
+    speed at that altitude instead.
+
+    Returns:
+        ``(climb, level_speed_kts)``; ``level_speed_kts`` is None when the
+        profile did not overshoot (it is returned unchanged then).
+    """
+    import numpy as np
+
+    if float(climb.alt.max()) <= cruise_alt_ft + _CLIMB_OVERSHOOT_TOLERANCE_FT:
+        return climb, None
+    i = int(np.argmax(climb.alt >= cruise_alt_ft))
+    if i == 0:
+        return climb, None
+
+    # Fraction of the last step needed to reach the cruise altitude.
+    rise = float(climb.alt[i] - climb.alt[i - 1])
+    f = (cruise_alt_ft - float(climb.alt[i - 1])) / rise if rise > 0 else 1.0
+
+    def cut(values: Any, top: float | None = None) -> Any:
+        last = (
+            float(values[i - 1] + f * (values[i] - values[i - 1]))
+            if top is None
+            else top
+        )
+        out = np.append(np.array(values[:i], dtype=float), last)
+        out.setflags(write=False)
+        return out
+
+    limited = _Profile(
+        cut(climb.t),
+        cut(climb.s),
+        cut(climb.alt, float(cruise_alt_ft)),
+        cut(climb.gs),
+        cut(climb.vs),
+    )
+    return limited, float(limited.gs[-1])
+
+
 def _fit_profiles_to_route(
     climb: _Profile, descent: _Profile, route_km: float
 ) -> tuple[_Profile, _Profile, float | None, float | None, float]:
@@ -813,7 +873,11 @@ def estimates_openap(
     speed, time, and fuel.
 
     Cruise is flown at OpenAP's default cruise Mach for the type at the
-    requested ``cruise_alt_ft`` (TAS = M * a(h)).  Routes shorter than the
+    requested ``cruise_alt_ft`` (TAS = M * a(h)).  Below the CAS/Mach
+    crossover altitude (about 30,000 ft) the aircraft is CAS-limited
+    instead: the climb ends at ``cruise_alt_ft`` and cruise is flown at the
+    climb schedule's speed there (``assumptions.cruise_speed_schedule`` is
+    then ``"climb_cas"``; see ``_limit_climb_to_altitude``).  Routes shorter than the
     full climb + descent are flown with a capped top of climb (see
     ``_fit_profiles_to_route``) so the three segments always add up to the
     route distance; ``assumptions.top_of_climb_ft`` and
@@ -917,6 +981,14 @@ def estimates_openap(
             f"OpenAP trajectory generation failed for {ac_type}: {e}"
         ) from e
 
+    # Cruise altitudes below the CAS/Mach crossover: end the climb at the
+    # requested altitude and cruise at the climb schedule's (CAS-limited)
+    # speed rather than at the cruise Mach.
+    climb, cas_limited_kts = _limit_climb_to_altitude(climb, cruise_alt_ft)
+    full_climb = climb
+    if cas_limited_kts is not None:
+        gs_cru = min(gs_cru, cas_limited_kts)
+
     # Short routes: cap the top of climb so the profile fits the route.
     climb, descent, top_alt_ft, level_gs_kts, scale = _fit_profiles_to_route(
         climb, descent, route_dist_km
@@ -1014,11 +1086,14 @@ def estimates_openap(
         "mass_source": mass_source,
         "cruise_alt_ft": cruise_alt_ft,
         "top_of_climb_ft": cruise_level_ft,
+        "cruise_tas_kts": gs_cru,
+        "cruise_speed_schedule": (
+            "climb_cas" if cas_limited_kts is not None else "cruise_mach"
+        ),
     }
     if top_alt_ft is not None:
         full_km = (
-            _cached_profile(fgen, "climb", cruise_alt_ft, dt).s[-1]
-            + _cached_profile(fgen, "descent", cruise_alt_ft, dt).s[-1]
+            full_climb.s[-1] + _cached_profile(fgen, "descent", cruise_alt_ft, dt).s[-1]
         ) / 1000.0
         note = (
             f"Route ({route_dist_km:.1f} km) is shorter than a full climb to and "
@@ -1151,7 +1226,7 @@ def get_health_status() -> dict:
         "status": "ok",
         "openap": OPENAP_AVAILABLE,
         "airports_count": len(_AIRPORTS_IATA),
-        "version": "0.1.0",
+        "version": "0.2.0",
         "domains": domain_status,
     }
 
