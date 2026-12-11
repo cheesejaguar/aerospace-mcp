@@ -1226,7 +1226,7 @@ def get_health_status() -> dict:
         "status": "ok",
         "openap": OPENAP_AVAILABLE,
         "airports_count": len(_AIRPORTS_IATA),
-        "version": "0.1.0",
+        "version": "0.2.0",
         "domains": domain_status,
     }
 

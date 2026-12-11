@@ -7,7 +7,7 @@ build-backend = "maturin"
 
 [project]
 name = "aerospace-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for aerospace and flight planning operations"
 authors = [
     { name = "Aaron", email = "cheesejaguar@gmail.com" }

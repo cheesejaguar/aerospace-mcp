@@ -5,7 +5,7 @@ Aerospace MCP project, offering flight planning and aerospace operations
 through RESTful APIs.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __author__ = "Aaron"
 __email__ = "aaron@example.com"
 

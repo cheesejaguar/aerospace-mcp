@@ -5,6 +5,53 @@ All notable changes to Aerospace MCP will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-11
+
+Correctness release. A verification pass over every tool found the core
+equations right but a number of wrong answers around them. Several outputs
+changed meaning or shape, so check the "Changed" list before upgrading.
+
+### Fixed
+
+- **Rockets**: a thrust curve starting at zero no longer ends the flight at
+  t=0 (the vehicle is held on the pad until thrust exceeds weight); burnout is
+  found for small motors; `optimize_launch_angle` with `max_range` now
+  maximizes real downrange distance; flights cut off while still climbing are
+  flagged instead of reported as apogee.
+- **Orbits**: `orbital_rendezvous_planning` returns Hohmann, phasing and
+  plane-change burns with a correct wait time; `porkchop_plot_analysis` and
+  the ephemeris use JPL approximate planetary elements; ground-track
+  longitude accounts for Earth's rotation angle at the epoch;
+  `lambert_problem_solver` rejects unknown central bodies.
+- **Flight planning**: cruise below the crossover altitude uses the
+  CAS-limited speed, and the climb stops at the requested altitude.
+- **Performance**: ISA is no longer clamped at sea level and extends above
+  11 km.
+- **GNC**: long Kalman prediction gaps propagate accurately; LQR handles
+  badly scaled Q and R and no longer rounds small gains to zero; GA/PSO
+  enforce acceleration and time constraints and cost the first waypoint.
+- **Aerodynamics and propellers**: corrected airfoil zero-alpha constants,
+  the dihedral lift-slope correction, half-chord sweep, and the propeller
+  database peak efficiencies.
+
+### Changed
+
+- `porkchop_plot_analysis`: `delta_v_ms` is the injection burn from a 200 km
+  parking orbit; excess speeds are `departure_v_infinity_ms` and
+  `arrival_v_infinity_ms`. Default dates moved to the late-2026 Mars window.
+- `stall_speed_calculator`: speeds are calibrated airspeed (KCAS); true
+  airspeeds are listed under `true_airspeeds`.
+- `orbital_rendezvous_planning`: maneuver types are `hohmann_departure`,
+  `hohmann_arrival`, `plane_change`, `phasing_entry` and `phasing_exit`.
+- `calculate_ground_track`: longitudes are geographic (shifted by GMST).
+- `optimize_thrust_profile`: multipliers are relative to the mean thrust.
+- `wing_vlm_analysis` and `calculate_stability_derivatives` reject unknown
+  configuration keys; `estimate_wing_area` returns `sweep_half_chord_deg`
+  in place of `sweep_MAC_deg`.
+- `plan_flight` and `calculate_distance` bearings are 0-360;
+  `get_aircraft_performance` validates distance and altitude.
+- LQR and Kalman outputs are reported to 10 significant figures.
+
 ## [0.1.0] - 2024-08-30
 
 ### 🎉 Initial Release

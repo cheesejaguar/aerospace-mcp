@@ -418,7 +418,7 @@ def get_system_status() -> str:
     """
     status = {
         "system": "Aerospace MCP Server",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "status": "operational",
         "capabilities": {
             "airport_search": True,
