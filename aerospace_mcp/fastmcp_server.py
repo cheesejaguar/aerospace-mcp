@@ -52,14 +52,11 @@ except Exception:
 from fastmcp import FastMCP
 
 # Single source of truth for tool registration: aerospace_mcp/tools/registry.py
-from .tools.registry import ALL_TOOLS
+from .tools.registry import ALL_TOOLS, PROVIDER_TOOLS
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
-# Initialize FastMCP server
-mcp = FastMCP("aerospace-mcp")
 
 # =============================================================================
 # TOOL REGISTRATION
@@ -82,10 +79,16 @@ mcp = FastMCP("aerospace-mcp")
 # automatically expands into full tool definitions.
 # =============================================================================
 
-# All tools (discovery tools first) come from the shared registry, so the
-# server, CLI, and search metadata can never drift apart.
-for _tool_fn in ALL_TOOLS.values():
-    mcp.tool(_tool_fn)
+
+def _build_server(*, allow_provider_tools: bool) -> FastMCP:
+    server = FastMCP("aerospace-mcp")
+    for name, tool in ALL_TOOLS.items():
+        if allow_provider_tools or name not in PROVIDER_TOOLS:
+            server.tool(tool)
+    return server
+
+
+mcp = _build_server(allow_provider_tools=True)
 
 
 def run():
@@ -94,7 +97,8 @@ def run():
     Selects the transport mode based on command-line arguments:
         - No args (default): stdio mode for production MCP clients.
         - ``sse [host] [port]``: SSE (Server-Sent Events) mode for HTTP-based
-          MCP clients and browser debugging. Defaults to localhost:8001.
+          MCP clients and browser debugging. Defaults to localhost:8001
+          and does not expose tools backed by model-provider credentials.
 
     This function is the console_scripts entry point registered as
     ``aerospace-mcp`` in pyproject.toml.
@@ -104,7 +108,9 @@ def run():
         host = sys.argv[2] if len(sys.argv) > 2 else "localhost"
         port = int(sys.argv[3]) if len(sys.argv) > 3 else 8001
         logger.info(f"Starting FastMCP server in SSE mode on {host}:{port}")
-        mcp.run(transport="sse", host=host, port=port)
+        _build_server(allow_provider_tools=False).run(
+            transport="sse", host=host, port=port
+        )
     else:
         # stdio mode: MCP client communicates over stdin/stdout
         logger.info("Starting FastMCP server in stdio mode")
