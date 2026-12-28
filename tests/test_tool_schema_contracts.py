@@ -113,47 +113,10 @@ class TestToolSchemaSnapshots:
             assert all(isinstance(d, str) and d for d in params.values()), name
 
 
-# Search metadata that still lists parameter names the tool does not take
-# (renamed or restructured tools whose TOOL_REGISTRY entry was not updated).
-# The names are only used as search keywords, but they are wrong.
-STALE_METADATA_PARAMETERS = {
-    "calculate_distance",
-    "get_aircraft_performance",
-    "wind_model_simple",
-    "wing_vlm_analysis",
-    "get_airfoil_database",
-    "propeller_bemt_analysis",
-    "uav_energy_estimate",
-    "get_propeller_database",
-    "rocket_3dof_trajectory",
-    "optimize_launch_angle",
-    "elements_to_state_vector",
-    "state_vector_to_elements",
-    "orbital_rendezvous_planning",
-    "optimize_thrust_profile",
-    "trajectory_sensitivity_analysis",
-}
-
-
 def _metadata_cases():
     from aerospace_mcp.tools.tool_search import TOOL_REGISTRY
 
-    return [
-        pytest.param(
-            tool,
-            id=tool.name,
-            marks=(
-                pytest.mark.xfail(
-                    strict=True,
-                    reason="TOOL_REGISTRY search metadata lists parameters the "
-                    "tool does not accept",
-                )
-                if tool.name in STALE_METADATA_PARAMETERS
-                else ()
-            ),
-        )
-        for tool in TOOL_REGISTRY
-    ]
+    return [pytest.param(tool, id=tool.name) for tool in TOOL_REGISTRY]
 
 
 @pytest.mark.parametrize("tool", _metadata_cases())
@@ -164,8 +127,8 @@ def test_search_metadata_parameters_exist_on_the_tool(tool):
     from aerospace_mcp.tools.registry import ALL_TOOLS
 
     real = set(inspect.signature(ALL_TOOLS[tool.name]).parameters)
-    assert set(tool.parameters) <= real, (
-        f"{tool.name}: not parameters of the tool: {set(tool.parameters) - real}"
+    assert set(tool.parameters) == real, (
+        f"{tool.name}: parameter mismatch: {set(tool.parameters) ^ real}"
     )
 
 

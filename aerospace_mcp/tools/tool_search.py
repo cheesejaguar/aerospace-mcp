@@ -94,6 +94,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
             "arrival": "Arrival airport info (city, country, iata)",
             "aircraft": "Aircraft config (ac_type, cruise_alt_ft, mass_kg, route_step_km)",
             "route_options": "Route options (step_km)",
+            "wind": "Optional constant-wind model for cruise estimates, as a dict with wind_speed_kts (float) and wind_direction_deg (float, meteorological convention: direction the wind blows FROM, 0 = north). The headwind component along the route's initial bearing adjusts cruise ground speed, time, and fuel. Omit for the default zero-wind baseline.",
         },
         keywords=[
             "flight",
@@ -150,7 +151,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         category="core",
         parameters={
             "value": "Numeric value to convert",
-            "from_unit": "Source unit symbol (e.g. 'kts', 'ft', 'kg')",
+            "from_unit": "Source unit symbol (e.g. kts, ft, kg). nm means nautical miles. Mach assumes ISA sea level.",
             "to_unit": "Target unit symbol (e.g. 'mps', 'm', 'lb')",
         },
         keywords=[
@@ -168,12 +169,13 @@ TOOL_REGISTRY: list[ToolMetadata] = [
     ),
     ToolMetadata(
         name="calculate_distance",
-        description="Calculate great-circle distance between airports",
+        description="Calculate WGS84 geodesic distance and bearings between two coordinates",
         category="core",
         parameters={
-            "origin": "Origin airport with city and optional iata/country",
-            "destination": "Destination airport with city and optional iata/country",
-            "step_km": "Step size for route polyline generation",
+            "lat1": "Latitude of first point in degrees",
+            "lon1": "Longitude of first point in degrees",
+            "lat2": "Latitude of second point in degrees",
+            "lon2": "Longitude of second point in degrees",
         },
         keywords=[
             "distance",
@@ -192,7 +194,6 @@ TOOL_REGISTRY: list[ToolMetadata] = [
             "aircraft_type": "Aircraft type code (e.g., 'A320', 'B737', 'B777')",
             "distance_km": "Flight distance in kilometers",
             "cruise_altitude_ft": "Cruise altitude in feet",
-            "mass_kg": "Aircraft mass in kg",
         },
         keywords=[
             "performance",
@@ -214,7 +215,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
     # ===== Atmospheric Tools =====
     ToolMetadata(
         name="get_atmosphere_profile",
-        description="Calculate atmospheric conditions at various altitudes using ISA model",
+        description="Compute temperature, pressure, density and speed of sound at geometric altitudes",
         category="atmosphere",
         parameters={
             "altitudes_m": "List of geometric altitudes in meters (0-86000)",
@@ -236,9 +237,10 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         category="atmosphere",
         parameters={
             "altitudes_m": "List of altitudes in meters",
-            "surface_wind_mps": "Surface wind speed in m/s",
-            "model": "Wind profile model - 'logarithmic' or 'power_law'",
-            "surface_roughness_m": "Surface roughness in meters",
+            "surface_wind_speed_ms": "Wind speed at 10m reference height in m/s",
+            "surface_wind_direction_deg": "Wind direction at surface in degrees (0=North, 90=East)",
+            "model_type": "Wind model type ('logarithmic' or 'power_law')",
+            "roughness_length_m": "Surface roughness length in meters (logarithmic model only; must be between 0 and the 10 m reference height)",
         },
         keywords=["wind", "profile", "altitude", "speed", "meteorology"],
     ),
@@ -288,15 +290,12 @@ TOOL_REGISTRY: list[ToolMetadata] = [
     # ===== Aerodynamics Tools =====
     ToolMetadata(
         name="wing_vlm_analysis",
-        description="Perform Vortex Lattice Method analysis on a wing",
+        description="Estimate wing aerodynamics with VLM or the fallback wing model",
         category="aerodynamics",
         parameters={
-            "span_m": "Wing span in meters",
-            "chord_m": "Wing chord in meters",
-            "alpha_deg": "Angle of attack in degrees",
-            "velocity_mps": "Freestream velocity in m/s",
-            "n_panels_span": "Number of panels along span",
-            "n_panels_chord": "Number of panels along chord",
+            "wing_config": "Wing configuration with keys: - span_m: Wing span in meters (projected span, tip to tip) - chord_root_m: Root chord in meters - chord_tip_m: Tip chord in meters (optional, defaults to chord_root_m) - sweep_deg: Quarter-chord sweep in degrees (optional, default 0) - dihedral_deg: Dihedral angle in degrees (optional, default 0) - twist_deg: Tip twist in degrees, negative = washout (optional, default 0) - airfoil_root: Root airfoil name (optional, default 'NACA2412'; database names or any NACA 4-digit, case-insensitive; unknown names are an error) - airfoil_tip: Tip airfoil name (optional, default matches root)",
+            "flight_conditions": "Flight conditions with keys: - alpha_deg_list: List of angles of attack to analyze (required) - mach: Mach number (optional, default 0.2; must be below 0.9) - reynolds: Reynolds number (optional) - x_ref_mac: Moment reference as a fraction of the MAC from its leading edge (optional, default 0.25 = MAC quarter chord)",
+            "analysis_options": "Optional analysis settings (currently unused)",
         },
         keywords=[
             "vlm",
@@ -351,10 +350,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         name="get_airfoil_database",
         description="Look up airfoil data from database",
         category="aerodynamics",
-        parameters={
-            "airfoil_name": "Name of airfoil to look up",
-            "data_type": "Type of data to retrieve",
-        },
+        parameters={},
         keywords=["airfoil", "database", "lookup", "naca", "profile"],
     ),
     # ===== Propeller / UAV Tools =====
@@ -363,12 +359,9 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Perform Blade Element Momentum Theory analysis on a propeller",
         category="propellers",
         parameters={
-            "diameter_m": "Propeller diameter in meters",
-            "pitch_m": "Propeller pitch in meters",
-            "rpm": "Rotational speed in RPM",
-            "velocity_mps": "Freestream velocity in m/s",
-            "n_blades": "Number of blades",
-            "n_elements": "Number of blade elements for analysis",
+            "propeller_geometry": "Propeller geometry (diameter_m, pitch_m, num_blades, and optionally hub_radius_m, activity_factor, cl_design, cd_design)",
+            "operating_conditions": "Operating conditions (rpm_list with each rpm > 0, velocity_ms >= 0, altitude_m)",
+            "analysis_options": "Optional analysis settings: n_elements (number of radial annuli, default 40)",
         },
         keywords=[
             "propeller",
@@ -385,11 +378,9 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Estimate flight time and energy consumption for a UAV",
         category="propellers",
         parameters={
-            "mass_kg": "UAV mass in kg",
-            "battery_wh": "Battery capacity in Wh",
-            "motor_efficiency": "Motor efficiency (0-1)",
-            "propeller_efficiency": "Propeller efficiency (0-1)",
-            "cruise_velocity_mps": "Cruise velocity in m/s",
+            "uav_config": "UAV configuration parameters (mass_kg; wing_area_m2 for a fixed-wing, disk_area_m2 for a multirotor, both for a VTOL; cd0, cl_cruise, num_motors, motor_efficiency, esc_efficiency, and optionally drag_area_m2, avionics_power_w). An optional propeller_geometry dict (diameter_m, pitch_m, num_blades, ...) makes the BEMT solver supply the propeller efficiency / rotor figure of merit instead of the defaults (0.8 / 0.7).",
+            "battery_config": "Battery configuration parameters",
+            "mission_profile": "Optional mission profile parameters (velocity_ms, altitude_m)",
         },
         keywords=[
             "uav",
@@ -405,10 +396,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         name="get_propeller_database",
         description="Look up propeller data from database",
         category="propellers",
-        parameters={
-            "propeller_name": "Name or model of propeller",
-            "data_type": "Type of data to retrieve",
-        },
+        parameters={},
         keywords=["propeller", "database", "lookup", "apc", "specs"],
     ),
     # ===== Rocket Tools =====
@@ -417,10 +405,9 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Simulate 3DOF rocket trajectory with atmospheric effects",
         category="rockets",
         parameters={
-            "geometry": "Rocket geometry (mass_kg, thrust_n, burn_time_s, drag_coeff, reference_area_m2)",
-            "dt_s": "Time step in seconds",
-            "max_time_s": "Maximum simulation time in seconds",
-            "launch_angle_deg": "Launch angle in degrees from vertical",
+            "rocket_geometry": "Rocket geometry parameters (dry_mass_kg, propellant_mass_kg, diameter_m, length_m, optional cd and thrust_curve as [[time_s, thrust_n], ...])",
+            "launch_conditions": "Launch conditions (launch_angle_deg, default 90)",
+            "simulation_options": "Optional simulation settings (dt_s, default 0.1, 0.001-10; max_time_s, default 300, at most 3600). Raise max_time_s for flights that are still climbing after 300 s.",
         },
         keywords=[
             "rocket",
@@ -457,9 +444,10 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Optimize rocket launch angle for maximum range or altitude",
         category="rockets",
         parameters={
-            "geometry": "Rocket geometry parameters",
-            "objective": "Optimization objective - 'range' or 'altitude'",
-            "constraints": "Optional constraints on the optimization",
+            "rocket_geometry": "Rocket geometry parameters",
+            "target_range_m": "Optional target range in meters. With optimize_for='range' the result reports whether the maximum achievable range reaches it; the search itself always maximizes range.",
+            "optimize_for": "Optimization objective ('altitude' or 'range')",
+            "angle_bounds_deg": "Launch angle bounds in degrees",
         },
         keywords=[
             "rocket",
@@ -477,7 +465,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Convert orbital elements to state vector (position and velocity)",
         category="orbits",
         parameters={
-            "elements": "Orbital elements (semi_major_axis_m, eccentricity, inclination_deg, raan_deg, arg_periapsis_deg, true_anomaly_deg, epoch_utc)"
+            "orbital_elements": "Keplerian elements: semi_major_axis_m, eccentricity, inclination_deg, raan_deg, arg_periapsis_deg, true_anomaly_deg, epoch_utc (ISO 8601)"
         },
         keywords=[
             "orbital",
@@ -493,11 +481,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         name="state_vector_to_elements",
         description="Convert state vector to orbital elements",
         category="orbits",
-        parameters={
-            "position": "Position vector [x, y, z] in meters",
-            "velocity": "Velocity vector [vx, vy, vz] in m/s",
-            "epoch_utc": "UTC epoch timestamp",
-        },
+        parameters={"state_vector": "Dict with position_m and velocity_ms arrays"},
         keywords=[
             "orbital",
             "elements",
@@ -550,11 +534,11 @@ TOOL_REGISTRY: list[ToolMetadata] = [
     ),
     ToolMetadata(
         name="hohmann_transfer",
-        description="Calculate Hohmann transfer orbit between two circular orbits",
+        description="Compute delta-v and transfer time between two circular Earth orbits",
         category="orbits",
         parameters={
-            "r1_m": "Initial orbit radius in meters",
-            "r2_m": "Final orbit radius in meters",
+            "r1_m": "Initial orbit radius in meters from Earth’s center",
+            "r2_m": "Final orbit radius in meters from Earth’s center",
         },
         keywords=[
             "hohmann",
@@ -572,9 +556,9 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Plan spacecraft rendezvous maneuvers",
         category="orbits",
         parameters={
-            "chaser_state": "Chaser spacecraft orbital state",
-            "target_state": "Target spacecraft orbital state",
-            "approach_strategy": "Rendezvous approach strategy",
+            "chaser_elements": "Chaser spacecraft orbital elements",
+            "target_elements": "Target spacecraft orbital elements",
+            "rendezvous_options": "Reserved for future planning parameters (currently unused)",
         },
         keywords=[
             "rendezvous",
@@ -592,8 +576,10 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Optimize rocket thrust profile for efficiency",
         category="optimization",
         parameters={
-            "geometry": "Rocket geometry parameters",
-            "constraints": "Optimization constraints",
+            "rocket_geometry": "Rocket geometry parameters",
+            "burn_time_s": "Burn time in seconds",
+            "total_impulse_target": "Target total impulse in N⋅s",
+            "n_segments": "Number of thrust segments",
             "objective": "Optimization objective function",
         },
         keywords=[
@@ -610,9 +596,9 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Perform sensitivity analysis on trajectory parameters",
         category="optimization",
         parameters={
-            "baseline_trajectory": "Baseline trajectory to analyze",
-            "parameters": "Parameters to vary",
-            "variation_range": "Range of variation for each parameter",
+            "rocket_geometry": "Baseline rocket geometry",
+            "parameter_variations": "Parameters to vary (dry_mass_kg, propellant_mass_kg, diameter_m, cd) mapped to lists of values",
+            "analysis_options": 'Optional analysis settings: objective is one of "max_altitude" (default), "max_velocity", "specific_impulse"',
         },
         keywords=[
             "sensitivity",
@@ -659,6 +645,7 @@ TOOL_REGISTRY: list[ToolMetadata] = [
             "arrival_body": "Arrival celestial body",
             "departure_date_range": "Range of departure dates",
             "arrival_date_range": "Range of arrival dates",
+            "analysis_options": "Optional analysis settings: min_tof_days (default 100) and max_tof_days (default 400)",
         },
         keywords=[
             "porkchop",
@@ -841,6 +828,9 @@ TOOL_REGISTRY: list[ToolMetadata] = [
             "payload_items": "List of payload items with weight_kg, arm_m, name",
             "forward_cg_limit_m": "Forward CG limit (optional)",
             "aft_cg_limit_m": "Aft CG limit (optional)",
+            "max_takeoff_weight_kg": "Maximum takeoff weight (optional)",
+            "mac_m": "Mean aerodynamic chord length (optional, for %MAC calculation)",
+            "lemac_m": "Leading edge of MAC position (optional, for %MAC calculation)",
         },
         keywords=[
             "weight",
@@ -864,6 +854,12 @@ TOOL_REGISTRY: list[ToolMetadata] = [
             "wind_kts": "Headwind (+) or tailwind (-) in knots",
             "runway_slope_pct": "Runway slope in percent",
             "runway_condition": "dry, wet, or contaminated",
+            "thrust_to_weight": "Thrust-to-weight ratio",
+            "cl_max_takeoff": "Maximum lift coefficient in takeoff config",
+            "wing_area_m2": "Wing reference area in m²",
+            "cd0": "Zero-lift drag coefficient",
+            "oswald_e": "Oswald efficiency factor",
+            "aspect_ratio": "Wing aspect ratio",
         },
         keywords=[
             "takeoff",
@@ -888,6 +884,10 @@ TOOL_REGISTRY: list[ToolMetadata] = [
             "wind_kts": "Headwind (+) or tailwind (-) in knots",
             "runway_slope_pct": "Runway slope in percent",
             "runway_condition": "dry, wet, or contaminated",
+            "cl_max_landing": "Maximum lift coefficient in landing config",
+            "wing_area_m2": "Wing reference area in m²",
+            "vref_factor": "Approach speed factor (typically 1.3)",
+            "approach_angle_deg": "Approach angle in degrees",
         },
         keywords=[
             "landing",
@@ -905,15 +905,12 @@ TOOL_REGISTRY: list[ToolMetadata] = [
         description="Calculate required fuel reserves per aviation regulations (FAR/JAR/ICAO)",
         category="performance",
         parameters={
-            "regulation": (
-                "Regulatory framework: FAR_91_IFR, FAR_91_VFR_DAY, FAR_91_VFR_NIGHT, "
-                "FAR_121_DOMESTIC, FAR_121_FLAG, JAR_OPS, or ICAO "
-                "(FAR_91 = FAR_91_IFR, FAR_121 = FAR_121_DOMESTIC)"
-            ),
+            "regulation": "Regulatory framework: FAR_91_IFR, FAR_91_VFR_DAY, FAR_91_VFR_NIGHT, FAR_121_DOMESTIC, FAR_121_FLAG, JAR_OPS, or ICAO (FAR_91 = FAR_91_IFR, FAR_121 = FAR_121_DOMESTIC)",
             "trip_fuel_kg": "Planned trip fuel in kg",
             "cruise_fuel_flow_kg_hr": "Cruise fuel flow rate in kg/hr",
             "flight_time_min": "Planned flight time in minutes",
             "alternate_fuel_kg": "Fuel to fly to alternate airport in kg",
+            "holding_altitude_ft": "Expected holding altitude (informational only)",
         },
         keywords=[
             "fuel",
@@ -1225,7 +1222,7 @@ def search_aerospace_tools(
                      'auto' to detect based on query characteristics
         max_results: Maximum number of tools to return (default 5, max 10)
         category: Optional category filter (core, atmosphere, frames, aerodynamics,
-                  propellers, rockets, orbits, optimization, agents)
+                  propellers, rockets, orbits, optimization, agents, performance, gnc)
 
     Returns:
         JSON string with tool references matching the query, including both

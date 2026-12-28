@@ -138,6 +138,8 @@ def convert_units(value: float, from_unit: str, to_unit: str) -> str:
         or an error message string for unknown/incompatible units.
     """
     try:
+        if not math.isfinite(value):
+            return "Error: value must be finite"
         src = from_unit.strip().lower()
         dst = to_unit.strip().lower()
 
@@ -161,10 +163,15 @@ def convert_units(value: float, from_unit: str, to_unit: str) -> str:
             )
 
         if src_dim == "temperature":
-            result = _from_kelvin(_to_kelvin(float(value), src), dst)
+            kelvin = _to_kelvin(float(value), src)
+            if kelvin < -1e-12:
+                return "Error: temperature below absolute zero"
+            result = _from_kelvin(max(0.0, kelvin), dst)
         else:
             table = _DIMENSIONS[src_dim]
-            result = float(value) * table[src] / table[dst]
+            result = float(value) * (table[src] / table[dst])
+        if not math.isfinite(result):
+            return "Error: conversion exceeds finite range"
 
         return json.dumps(
             {

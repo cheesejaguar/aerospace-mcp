@@ -300,7 +300,7 @@ def plan_flight(
 
 
 def calculate_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> str:
-    """Calculate great circle distance between two points.
+    """Calculate WGS84 geodesic distance between two points.
 
     Args:
         lat1: Latitude of first point in degrees
@@ -323,13 +323,10 @@ def calculate_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> st
             if not -90.0 <= float(lat) <= 90.0:
                 raise ValueError(f"{name} must be between -90 and 90 degrees")
 
-        # Calculate great circle route - returns (list[tuple], distance_km)
-        _, distance_km = great_circle_points(
-            lat1, lon1, lat2, lon2, step_km=1000000
-        )  # Single segment
-
-        # Calculate bearings
+        if not all(math.isfinite(v) for v in (lon1, lon2)):
+            raise ValueError("Longitudes must be finite")
         g = Geodesic.WGS84.Inverse(lat1, lon1, lat2, lon2)
+        distance_km = g["s12"] / 1000.0
         # geographiclib azimuths are in (-180, 180]; report compass bearings
         # (0-360, clockwise from true north), the convention wind directions
         # use elsewhere in these tools.
@@ -337,8 +334,7 @@ def calculate_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> st
         final_bearing = g["azi2"] % 360.0
 
         # Convert to nautical miles
-        NM_PER_KM = 0.539956803
-        distance_nm = distance_km * NM_PER_KM
+        distance_nm = g["s12"] / 1852.0
 
         return json.dumps(
             {
