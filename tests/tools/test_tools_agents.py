@@ -106,9 +106,10 @@ def test_agents_success(monkeypatch):
     assert system["role"] == "system" and user["role"] == "user"
     ref = next(t for t in agents.AEROSPACE_TOOLS if t.name == "search_airports")
     assert ref.description in system["content"]
-    assert "Raw Data (if provided): country=US" in system["content"]
+    assert "country=US" not in system["content"]
     assert (
-        user["content"] == "Format data for search_airports: Find airports in San Jose"
+        user["content"]
+        == "Format data for search_airports: Find airports in San Jose\nRaw Data (if provided): country=US"
     )
 
 

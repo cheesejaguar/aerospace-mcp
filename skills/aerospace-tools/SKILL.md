@@ -7,6 +7,14 @@ description: Discover, search, and explore all 47 aerospace-mcp tools across 11 
 
 Meta-skill for discovering and searching across all 47 aerospace-mcp tools organized into 11 domains. Use this when unsure which tool to use for a given task.
 
+## Choosing and verifying a calculation
+
+1. When the client supports deferred tools, keep only `list_tool_categories` and `search_aerospace_tools` loaded initially. Use text search with `max_results=3` and a category when known. Inspect the selected tool’s input schema before calling it.
+2. Use the connected server’s schema for the installed version. The [web catalog](https://aeroastro.org/assets/catalog.json) includes examples for the site version. Check units and coordinate frames before chaining results. A circular orbit radius includes the central body radius. Supply an explicit UTC epoch for inertial transforms.
+3. Batch altitude and RPM sweeps where supported. For orbit propagation and ground tracks, start with `max_points=20` to limit returned samples. Choose integration time steps for accuracy independently.
+4. Check for text errors, JSON error fields, partial results and model warnings. Preserve the units, assumptions, epoch and precision when reporting values. Do not use estimates for operational navigation or dispatch.
+5. Use the deterministic tools directly for calculations. The two optional AI helpers send inputs to a configured provider and are unnecessary for search.
+
 ## Setup
 
 The examples below call `aerospace-mcp-cli`. If that command is not on `PATH`,

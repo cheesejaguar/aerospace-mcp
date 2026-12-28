@@ -50,9 +50,12 @@ except Exception:
     pass
 
 from fastmcp import FastMCP
+from fastmcp.tools import Tool
+from mcp.types import ToolAnnotations
 
 # Single source of truth for tool registration: aerospace_mcp/tools/registry.py
 from .tools.registry import ALL_TOOLS
+from .tools.tool_search import TOOL_REGISTRY
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -84,8 +87,20 @@ mcp = FastMCP("aerospace-mcp")
 
 # All tools (discovery tools first) come from the shared registry, so the
 # server, CLI, and search metadata can never drift apart.
-for _tool_fn in ALL_TOOLS.values():
-    mcp.tool(_tool_fn)
+_metadata = {t.name: t for t in TOOL_REGISTRY}
+for name, fn in ALL_TOOLS.items():
+    info = _metadata.get(name)
+    external = bool(info and info.category == "agents")
+    tool = Tool.from_function(
+        fn,
+        annotations=ToolAnnotations(
+            readOnlyHint=True, destructiveHint=False, openWorldHint=external
+        ),
+    )
+    if info:
+        for key, description in info.parameters.items():
+            tool.parameters["properties"][key]["description"] = description
+    mcp.add_tool(tool)
 
 
 def run():

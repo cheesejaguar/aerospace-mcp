@@ -1,0 +1,3569 @@
+{
+  "version": "0.2.0",
+  "tools": [
+    {
+      "name": "search_airports",
+      "description": "Search for airports by IATA code or city name",
+      "domain": "core",
+      "keywords": [
+        "airport",
+        "flight",
+        "iata",
+        "icao",
+        "city",
+        "lookup",
+        "find"
+      ],
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string",
+            "description": "IATA code (e.g., 'SJC') or city name (e.g., 'San Jose')"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Country",
+            "description": "Optional ISO country code filter (e.g., 'US', 'JP')"
+          },
+          "query_type": {
+            "default": "auto",
+            "enum": [
+              "iata",
+              "city",
+              "auto"
+            ],
+            "title": "Query Type",
+            "type": "string",
+            "description": "Type of query - 'iata', 'city', or 'auto'"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "query": "Nice"
+      }
+    },
+    {
+      "name": "plan_flight",
+      "description": "Plan a flight route between two airports with performance estimates",
+      "domain": "core",
+      "keywords": [
+        "flight",
+        "route",
+        "planning",
+        "aircraft",
+        "fuel",
+        "distance",
+        "navigation",
+        "wind",
+        "headwind"
+      ],
+      "inputSchema": {
+        "properties": {
+          "departure": {
+            "additionalProperties": true,
+            "title": "Departure",
+            "type": "object",
+            "description": "Departure airport info (city, country, iata)"
+          },
+          "arrival": {
+            "additionalProperties": true,
+            "title": "Arrival",
+            "type": "object",
+            "description": "Arrival airport info (city, country, iata)"
+          },
+          "aircraft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Aircraft",
+            "description": "Aircraft config (ac_type, cruise_alt_ft, mass_kg, route_step_km)"
+          },
+          "route_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Route Options",
+            "description": "Route options (step_km)"
+          },
+          "wind": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Wind",
+            "description": "Optional constant-wind model for cruise estimates, as a dict with wind_speed_kts (float) and wind_direction_deg (float, meteorological convention: direction the wind blows FROM, 0 = north). The headwind component along the route's initial bearing adjusts cruise ground speed, time, and fuel. Omit for the default zero-wind baseline."
+          }
+        },
+        "required": [
+          "departure",
+          "arrival"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "departure": {
+          "city": "San Jose",
+          "iata": "SJC"
+        },
+        "arrival": {
+          "city": "Denver",
+          "iata": "DEN"
+        },
+        "aircraft": {
+          "ac_type": "A320",
+          "mass_kg": 60000
+        }
+      }
+    },
+    {
+      "name": "plan_multi_leg_flight",
+      "description": "Plan a multi-leg journey through 2-10 waypoints with aggregated totals",
+      "domain": "core",
+      "keywords": [
+        "multi-leg",
+        "multi-city",
+        "journey",
+        "waypoints",
+        "itinerary",
+        "route",
+        "legs",
+        "totals"
+      ],
+      "inputSchema": {
+        "properties": {
+          "waypoints": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Waypoints",
+            "type": "array",
+            "description": "Ordered list of waypoint dicts (city, country, iata)"
+          },
+          "aircraft": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Aircraft",
+            "description": "Aircraft config (ac_type, cruise_alt_ft, mass_kg, route_step_km)"
+          }
+        },
+        "required": [
+          "waypoints"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "waypoints": [
+          {
+            "iata": "SJC"
+          },
+          {
+            "iata": "DEN"
+          },
+          {
+            "iata": "JFK"
+          }
+        ],
+        "aircraft": {
+          "ac_type": "A320"
+        }
+      }
+    },
+    {
+      "name": "get_aircraft_database",
+      "description": "Browse or search the OpenAP aircraft performance database",
+      "domain": "core",
+      "keywords": [
+        "aircraft",
+        "database",
+        "types",
+        "mtow",
+        "openap",
+        "browse",
+        "lookup",
+        "properties"
+      ],
+      "inputSchema": {
+        "properties": {
+          "search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Search",
+            "description": "Optional substring filter or exact ICAO type (e.g. 'A320')"
+          }
+        },
+        "type": "object"
+      },
+      "example": {
+        "search": "A3"
+      }
+    },
+    {
+      "name": "convert_units",
+      "description": "Convert values between aerospace units (length, speed, mass, pressure, temperature, angle)",
+      "domain": "core",
+      "keywords": [
+        "units",
+        "conversion",
+        "knots",
+        "feet",
+        "meters",
+        "celsius",
+        "fahrenheit",
+        "pressure",
+        "temperature",
+        "angle"
+      ],
+      "inputSchema": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "number",
+            "description": "Numeric value to convert"
+          },
+          "from_unit": {
+            "title": "From Unit",
+            "type": "string",
+            "description": "Source unit symbol (e.g. kts, ft, kg). nm means nautical miles. Mach assumes ISA sea level."
+          },
+          "to_unit": {
+            "title": "To Unit",
+            "type": "string",
+            "description": "Target unit symbol (e.g. 'mps', 'm', 'lb')"
+          }
+        },
+        "required": [
+          "value",
+          "from_unit",
+          "to_unit"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "value": 100,
+        "from_unit": "kts",
+        "to_unit": "mps"
+      }
+    },
+    {
+      "name": "calculate_distance",
+      "description": "Calculate WGS84 geodesic distance and bearings between two coordinates",
+      "domain": "core",
+      "keywords": [
+        "distance",
+        "great-circle",
+        "geodesic",
+        "route",
+        "kilometers",
+        "nautical miles"
+      ],
+      "inputSchema": {
+        "properties": {
+          "lat1": {
+            "title": "Lat1",
+            "type": "number",
+            "description": "Latitude of first point in degrees"
+          },
+          "lon1": {
+            "title": "Lon1",
+            "type": "number",
+            "description": "Longitude of first point in degrees"
+          },
+          "lat2": {
+            "title": "Lat2",
+            "type": "number",
+            "description": "Latitude of second point in degrees"
+          },
+          "lon2": {
+            "title": "Lon2",
+            "type": "number",
+            "description": "Longitude of second point in degrees"
+          }
+        },
+        "required": [
+          "lat1",
+          "lon1",
+          "lat2",
+          "lon2"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "lat1": 37.3626,
+        "lon1": -121.929,
+        "lat2": 35.7647,
+        "lon2": 140.3864
+      }
+    },
+    {
+      "name": "get_aircraft_performance",
+      "description": "Get performance estimates for aircraft using OpenAP",
+      "domain": "core",
+      "keywords": [
+        "performance",
+        "aircraft",
+        "fuel",
+        "consumption",
+        "climb",
+        "cruise",
+        "descent"
+      ],
+      "inputSchema": {
+        "properties": {
+          "aircraft_type": {
+            "title": "Aircraft Type",
+            "type": "string",
+            "description": "Aircraft type code (e.g., 'A320', 'B737', 'B777')"
+          },
+          "distance_km": {
+            "title": "Distance Km",
+            "type": "number",
+            "description": "Flight distance in kilometers"
+          },
+          "cruise_altitude_ft": {
+            "default": 35000,
+            "title": "Cruise Altitude Ft",
+            "type": "number",
+            "description": "Cruise altitude in feet"
+          }
+        },
+        "required": [
+          "aircraft_type",
+          "distance_km"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "aircraft_type": "A320",
+        "distance_km": 2000
+      }
+    },
+    {
+      "name": "get_system_status",
+      "description": "Get current system capabilities and status",
+      "domain": "core",
+      "keywords": [
+        "status",
+        "health",
+        "capabilities",
+        "system",
+        "info"
+      ],
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "example": {}
+    },
+    {
+      "name": "get_atmosphere_profile",
+      "description": "Compute temperature, pressure, density and speed of sound at geometric altitudes",
+      "domain": "atmosphere",
+      "keywords": [
+        "atmosphere",
+        "pressure",
+        "temperature",
+        "density",
+        "altitude",
+        "isa",
+        "standard"
+      ],
+      "inputSchema": {
+        "properties": {
+          "altitudes_m": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Altitudes M",
+            "type": "array",
+            "description": "List of geometric altitudes in meters (0-86000)"
+          },
+          "model_type": {
+            "default": "ISA",
+            "enum": [
+              "ISA",
+              "COESA"
+            ],
+            "title": "Model Type",
+            "type": "string",
+            "description": "Atmospheric model type - 'ISA' or 'COESA' (US Standard Atmosphere 1976)"
+          }
+        },
+        "required": [
+          "altitudes_m"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "altitudes_m": [
+          0,
+          1000,
+          11000,
+          20000,
+          47000
+        ]
+      }
+    },
+    {
+      "name": "wind_model_simple",
+      "description": "Calculate wind profiles at various altitudes using logarithmic or power-law models",
+      "domain": "atmosphere",
+      "keywords": [
+        "wind",
+        "profile",
+        "altitude",
+        "speed",
+        "meteorology"
+      ],
+      "inputSchema": {
+        "properties": {
+          "altitudes_m": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Altitudes M",
+            "type": "array",
+            "description": "List of altitudes in meters"
+          },
+          "surface_wind_speed_ms": {
+            "default": 5.0,
+            "title": "Surface Wind Speed Ms",
+            "type": "number",
+            "description": "Wind speed at 10m reference height in m/s"
+          },
+          "surface_wind_direction_deg": {
+            "default": 270.0,
+            "title": "Surface Wind Direction Deg",
+            "type": "number",
+            "description": "Wind direction at surface in degrees (0=North, 90=East)"
+          },
+          "model_type": {
+            "default": "logarithmic",
+            "enum": [
+              "logarithmic",
+              "power_law"
+            ],
+            "title": "Model Type",
+            "type": "string",
+            "description": "Wind model type ('logarithmic' or 'power_law')"
+          },
+          "roughness_length_m": {
+            "default": 0.03,
+            "title": "Roughness Length M",
+            "type": "number",
+            "description": "Surface roughness length in meters (logarithmic model only; must be between 0 and the 10 m reference height)"
+          }
+        },
+        "required": [
+          "altitudes_m"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "altitudes_m": [
+          10,
+          50,
+          100
+        ]
+      }
+    },
+    {
+      "name": "transform_frames",
+      "description": "Transform coordinates between reference frames (ECEF, ECI, ITRF, GCRS, GEODETIC)",
+      "domain": "frames",
+      "keywords": [
+        "coordinate",
+        "transform",
+        "frame",
+        "ecef",
+        "eci",
+        "geodetic",
+        "reference"
+      ],
+      "inputSchema": {
+        "properties": {
+          "coordinates": {
+            "additionalProperties": true,
+            "title": "Coordinates",
+            "type": "object",
+            "description": "Position {x, y, z} in meters (or {latitude_deg, longitude_deg, altitude_m} for GEODETIC)"
+          },
+          "from_frame": {
+            "enum": [
+              "ECEF",
+              "ECI",
+              "ITRF",
+              "GCRS",
+              "GEODETIC"
+            ],
+            "title": "From Frame",
+            "type": "string",
+            "description": "Source reference frame"
+          },
+          "to_frame": {
+            "enum": [
+              "ECEF",
+              "ECI",
+              "ITRF",
+              "GCRS",
+              "GEODETIC"
+            ],
+            "title": "To Frame",
+            "type": "string",
+            "description": "Target reference frame"
+          },
+          "epoch_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Epoch Utc",
+            "description": "Optional UTC epoch for ECI/GCRS transformations (default J2000.0)"
+          }
+        },
+        "required": [
+          "coordinates",
+          "from_frame",
+          "to_frame"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "coordinates": {
+          "x": 6378137.0,
+          "y": 0.0,
+          "z": 0.0
+        },
+        "from_frame": "ECEF",
+        "to_frame": "GEODETIC"
+      }
+    },
+    {
+      "name": "geodetic_to_ecef",
+      "description": "Convert geodetic coordinates (lat/lon/alt) to ECEF",
+      "domain": "frames",
+      "keywords": [
+        "geodetic",
+        "ecef",
+        "latitude",
+        "longitude",
+        "altitude",
+        "convert"
+      ],
+      "inputSchema": {
+        "properties": {
+          "latitude_deg": {
+            "title": "Latitude Deg",
+            "type": "number",
+            "description": "Latitude in degrees"
+          },
+          "longitude_deg": {
+            "title": "Longitude Deg",
+            "type": "number",
+            "description": "Longitude in degrees"
+          },
+          "altitude_m": {
+            "default": 0.0,
+            "title": "Altitude M",
+            "type": "number",
+            "description": "Altitude above ellipsoid in meters"
+          }
+        },
+        "required": [
+          "latitude_deg",
+          "longitude_deg"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "latitude_deg": 0.0,
+        "longitude_deg": 0.0
+      }
+    },
+    {
+      "name": "ecef_to_geodetic",
+      "description": "Convert ECEF coordinates to geodetic (lat/lon/alt)",
+      "domain": "frames",
+      "keywords": [
+        "ecef",
+        "geodetic",
+        "latitude",
+        "longitude",
+        "altitude",
+        "convert"
+      ],
+      "inputSchema": {
+        "properties": {
+          "x_m": {
+            "title": "X M",
+            "type": "number",
+            "description": "ECEF X coordinate in meters"
+          },
+          "y_m": {
+            "title": "Y M",
+            "type": "number",
+            "description": "ECEF Y coordinate in meters"
+          },
+          "z_m": {
+            "title": "Z M",
+            "type": "number",
+            "description": "ECEF Z coordinate in meters"
+          }
+        },
+        "required": [
+          "x_m",
+          "y_m",
+          "z_m"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "x_m": 0.0,
+        "y_m": 0.0,
+        "z_m": 6356752.314245
+      }
+    },
+    {
+      "name": "wing_vlm_analysis",
+      "description": "Estimate wing aerodynamics with VLM or the fallback wing model",
+      "domain": "aerodynamics",
+      "keywords": [
+        "vlm",
+        "vortex",
+        "lattice",
+        "wing",
+        "lift",
+        "aerodynamic",
+        "analysis"
+      ],
+      "inputSchema": {
+        "properties": {
+          "wing_config": {
+            "additionalProperties": true,
+            "title": "Wing Config",
+            "type": "object",
+            "description": "Wing configuration with keys: - span_m: Wing span in meters (projected span, tip to tip) - chord_root_m: Root chord in meters - chord_tip_m: Tip chord in meters (optional, defaults to chord_root_m) - sweep_deg: Quarter-chord sweep in degrees (optional, default 0) - dihedral_deg: Dihedral angle in degrees (optional, default 0) - twist_deg: Tip twist in degrees, negative = washout (optional, default 0) - airfoil_root: Root airfoil name (optional, default 'NACA2412'; database names or any NACA 4-digit, case-insensitive; unknown names are an error) - airfoil_tip: Tip airfoil name (optional, default matches root)"
+          },
+          "flight_conditions": {
+            "additionalProperties": true,
+            "title": "Flight Conditions",
+            "type": "object",
+            "description": "Flight conditions with keys: - alpha_deg_list: List of angles of attack to analyze (required) - mach: Mach number (optional, default 0.2; must be below 0.9) - reynolds: Reynolds number (optional) - x_ref_mac: Moment reference as a fraction of the MAC from its leading edge (optional, default 0.25 = MAC quarter chord)"
+          },
+          "analysis_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Analysis Options",
+            "description": "Optional analysis settings (currently unused)"
+          }
+        },
+        "required": [
+          "wing_config",
+          "flight_conditions"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "wing_config": {
+          "span_m": 10.0,
+          "chord_root_m": 1.8,
+          "chord_tip_m": 1.2,
+          "sweep_deg": 5.0,
+          "airfoil_root": "NACA2412"
+        },
+        "flight_conditions": {
+          "alpha_deg_list": [
+            0,
+            2,
+            4
+          ],
+          "mach": 0.2
+        }
+      }
+    },
+    {
+      "name": "airfoil_polar_analysis",
+      "description": "Generate airfoil polar data (CL, CD, CM vs alpha)",
+      "domain": "aerodynamics",
+      "keywords": [
+        "airfoil",
+        "polar",
+        "lift",
+        "drag",
+        "coefficient",
+        "cl",
+        "cd",
+        "cm",
+        "alpha"
+      ],
+      "inputSchema": {
+        "properties": {
+          "airfoil_name": {
+            "title": "Airfoil Name",
+            "type": "string",
+            "description": "Airfoil name (e.g., 'NACA0012', 'NACA2412')"
+          },
+          "reynolds_number": {
+            "default": 1000000,
+            "title": "Reynolds Number",
+            "type": "number",
+            "description": "Reynolds number"
+          },
+          "mach_number": {
+            "default": 0.1,
+            "title": "Mach Number",
+            "type": "number",
+            "description": "Mach number (< 0.9)"
+          },
+          "alpha_range_deg": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Alpha Range Deg",
+            "description": "List of the angles of attack to evaluate (deg)"
+          }
+        },
+        "required": [
+          "airfoil_name"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "airfoil_name": "NACA2412"
+      }
+    },
+    {
+      "name": "calculate_stability_derivatives",
+      "description": "Calculate wing-alone longitudinal stability derivatives (CL_alpha, CM_alpha)",
+      "domain": "aerodynamics",
+      "keywords": [
+        "stability",
+        "derivatives",
+        "longitudinal",
+        "control",
+        "dynamics",
+        "aircraft"
+      ],
+      "inputSchema": {
+        "properties": {
+          "wing_config": {
+            "additionalProperties": true,
+            "title": "Wing Config",
+            "type": "object",
+            "description": "Wing geometry: span_m, chord_root_m, chord_tip_m, sweep_deg, dihedral_deg, twist_deg, airfoil_root, airfoil_tip"
+          },
+          "flight_conditions": {
+            "additionalProperties": true,
+            "title": "Flight Conditions",
+            "type": "object",
+            "description": "alpha_deg (single angle), mach, x_ref_mac (moment reference, fraction of MAC)"
+          }
+        },
+        "required": [
+          "wing_config",
+          "flight_conditions"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "wing_config": {
+          "span_m": 10.0,
+          "chord_root_m": 1.8,
+          "chord_tip_m": 1.2,
+          "sweep_deg": 5.0,
+          "airfoil_root": "NACA2412"
+        },
+        "flight_conditions": {
+          "alpha_deg": 2.0
+        }
+      }
+    },
+    {
+      "name": "get_airfoil_database",
+      "description": "Look up airfoil data from database",
+      "domain": "aerodynamics",
+      "keywords": [
+        "airfoil",
+        "database",
+        "lookup",
+        "naca",
+        "profile"
+      ],
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "example": {}
+    },
+    {
+      "name": "propeller_bemt_analysis",
+      "description": "Perform Blade Element Momentum Theory analysis on a propeller",
+      "domain": "propellers",
+      "keywords": [
+        "propeller",
+        "bemt",
+        "blade",
+        "element",
+        "momentum",
+        "thrust",
+        "torque"
+      ],
+      "inputSchema": {
+        "properties": {
+          "propeller_geometry": {
+            "additionalProperties": true,
+            "title": "Propeller Geometry",
+            "type": "object",
+            "description": "Propeller geometry (diameter_m, pitch_m, num_blades, and optionally hub_radius_m, activity_factor, cl_design, cd_design)"
+          },
+          "operating_conditions": {
+            "additionalProperties": true,
+            "title": "Operating Conditions",
+            "type": "object",
+            "description": "Operating conditions (rpm_list with each rpm > 0, velocity_ms >= 0, altitude_m)"
+          },
+          "analysis_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Analysis Options",
+            "description": "Optional analysis settings: n_elements (number of radial annuli, default 40)"
+          }
+        },
+        "required": [
+          "propeller_geometry",
+          "operating_conditions"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "propeller_geometry": {
+          "diameter_m": 0.254,
+          "pitch_m": 0.114,
+          "num_blades": 2
+        },
+        "operating_conditions": {
+          "rpm_list": [
+            5000,
+            7000
+          ],
+          "velocity_ms": 10
+        }
+      }
+    },
+    {
+      "name": "uav_energy_estimate",
+      "description": "Estimate flight time and energy consumption for a UAV",
+      "domain": "propellers",
+      "keywords": [
+        "uav",
+        "drone",
+        "energy",
+        "battery",
+        "flight time",
+        "endurance",
+        "consumption"
+      ],
+      "inputSchema": {
+        "properties": {
+          "uav_config": {
+            "additionalProperties": true,
+            "title": "Uav Config",
+            "type": "object",
+            "description": "UAV configuration parameters (mass_kg; wing_area_m2 for a fixed-wing, disk_area_m2 for a multirotor, both for a VTOL; cd0, cl_cruise, num_motors, motor_efficiency, esc_efficiency, and optionally drag_area_m2, avionics_power_w). An optional propeller_geometry dict (diameter_m, pitch_m, num_blades, ...) makes the BEMT solver supply the propeller efficiency / rotor figure of merit instead of the defaults (0.8 / 0.7)."
+          },
+          "battery_config": {
+            "additionalProperties": true,
+            "title": "Battery Config",
+            "type": "object",
+            "description": "Battery configuration parameters"
+          },
+          "mission_profile": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mission Profile",
+            "description": "Optional mission profile parameters (velocity_ms, altitude_m)"
+          }
+        },
+        "required": [
+          "uav_config",
+          "battery_config"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "uav_config": {
+          "mass_kg": 2.5,
+          "disk_area_m2": 0.2,
+          "num_motors": 4
+        },
+        "battery_config": {
+          "capacity_ah": 5.0,
+          "voltage_nominal_v": 14.8,
+          "mass_kg": 0.6
+        }
+      }
+    },
+    {
+      "name": "get_propeller_database",
+      "description": "Look up propeller data from database",
+      "domain": "propellers",
+      "keywords": [
+        "propeller",
+        "database",
+        "lookup",
+        "apc",
+        "specs"
+      ],
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "example": {}
+    },
+    {
+      "name": "rocket_3dof_trajectory",
+      "description": "Simulate 3DOF rocket trajectory with atmospheric effects",
+      "domain": "rockets",
+      "keywords": [
+        "rocket",
+        "trajectory",
+        "3dof",
+        "simulation",
+        "ballistic",
+        "launch",
+        "thrust"
+      ],
+      "inputSchema": {
+        "properties": {
+          "rocket_geometry": {
+            "additionalProperties": true,
+            "title": "Rocket Geometry",
+            "type": "object",
+            "description": "Rocket geometry parameters (dry_mass_kg, propellant_mass_kg, diameter_m, length_m, optional cd and thrust_curve as [[time_s, thrust_n], ...])"
+          },
+          "launch_conditions": {
+            "additionalProperties": true,
+            "title": "Launch Conditions",
+            "type": "object",
+            "description": "Launch conditions (launch_angle_deg, default 90)"
+          },
+          "simulation_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Simulation Options",
+            "description": "Optional simulation settings (dt_s, default 0.1, 0.001-10; max_time_s, default 300, at most 3600). Raise max_time_s for flights that are still climbing after 300 s."
+          }
+        },
+        "required": [
+          "rocket_geometry",
+          "launch_conditions"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "rocket_geometry": {
+          "dry_mass_kg": 20.0,
+          "propellant_mass_kg": 80.0,
+          "diameter_m": 0.2,
+          "length_m": 3.0,
+          "cd": 0.4,
+          "thrust_curve": [
+            [
+              0.0,
+              4000.0
+            ],
+            [
+              8.0,
+              4000.0
+            ],
+            [
+              8.1,
+              0.0
+            ]
+          ]
+        },
+        "launch_conditions": {
+          "launch_angle_deg": 85
+        }
+      }
+    },
+    {
+      "name": "estimate_rocket_sizing",
+      "description": "Estimate rocket sizing for target altitude and payload",
+      "domain": "rockets",
+      "keywords": [
+        "rocket",
+        "sizing",
+        "design",
+        "payload",
+        "altitude",
+        "mass",
+        "propellant"
+      ],
+      "inputSchema": {
+        "properties": {
+          "target_altitude_m": {
+            "title": "Target Altitude M",
+            "type": "number",
+            "description": "Target altitude in meters"
+          },
+          "payload_mass_kg": {
+            "title": "Payload Mass Kg",
+            "type": "number",
+            "description": "Payload mass in kg"
+          },
+          "propellant_type": {
+            "default": "solid",
+            "enum": [
+              "solid",
+              "liquid"
+            ],
+            "title": "Propellant Type",
+            "type": "string",
+            "description": "Type of propellant ('solid' or 'liquid')"
+          },
+          "design_margin": {
+            "default": 1.2,
+            "title": "Design Margin",
+            "type": "number",
+            "description": "Multiplier (>= 1) on the delta-V requirement, default 1.2"
+          }
+        },
+        "required": [
+          "target_altitude_m",
+          "payload_mass_kg"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "target_altitude_m": 10000,
+        "payload_mass_kg": 5
+      }
+    },
+    {
+      "name": "optimize_launch_angle",
+      "description": "Optimize rocket launch angle for maximum range or altitude",
+      "domain": "rockets",
+      "keywords": [
+        "rocket",
+        "launch",
+        "angle",
+        "optimize",
+        "range",
+        "altitude",
+        "trajectory"
+      ],
+      "inputSchema": {
+        "properties": {
+          "rocket_geometry": {
+            "additionalProperties": true,
+            "title": "Rocket Geometry",
+            "type": "object",
+            "description": "Rocket geometry parameters"
+          },
+          "target_range_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Range M",
+            "description": "Optional target range in meters. With optimize_for='range' the result reports whether the maximum achievable range reaches it; the search itself always maximizes range."
+          },
+          "optimize_for": {
+            "default": "altitude",
+            "enum": [
+              "altitude",
+              "range"
+            ],
+            "title": "Optimize For",
+            "type": "string",
+            "description": "Optimization objective ('altitude' or 'range')"
+          },
+          "angle_bounds_deg": {
+            "default": [
+              45.0,
+              90.0
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Angle Bounds Deg",
+            "type": "array",
+            "description": "Launch angle bounds in degrees"
+          }
+        },
+        "required": [
+          "rocket_geometry"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "rocket_geometry": {
+          "dry_mass_kg": 20.0,
+          "propellant_mass_kg": 80.0,
+          "diameter_m": 0.2,
+          "length_m": 3.0,
+          "cd": 0.4,
+          "thrust_curve": [
+            [
+              0.0,
+              4000.0
+            ],
+            [
+              8.0,
+              4000.0
+            ],
+            [
+              8.1,
+              0.0
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "elements_to_state_vector",
+      "description": "Convert orbital elements to state vector (position and velocity)",
+      "domain": "orbits",
+      "keywords": [
+        "orbital",
+        "elements",
+        "state",
+        "vector",
+        "kepler",
+        "position",
+        "velocity"
+      ],
+      "inputSchema": {
+        "properties": {
+          "orbital_elements": {
+            "additionalProperties": true,
+            "title": "Orbital Elements",
+            "type": "object",
+            "description": "Keplerian elements: semi_major_axis_m, eccentricity, inclination_deg, raan_deg, arg_periapsis_deg, true_anomaly_deg, epoch_utc (ISO 8601)"
+          }
+        },
+        "required": [
+          "orbital_elements"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "orbital_elements": {
+          "semi_major_axis_m": 6778000.0,
+          "eccentricity": 0.001,
+          "inclination_deg": 51.6,
+          "raan_deg": 0.0,
+          "arg_periapsis_deg": 0.0,
+          "true_anomaly_deg": 0.0,
+          "epoch_utc": "2026-01-01T00:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "state_vector_to_elements",
+      "description": "Convert state vector to orbital elements",
+      "domain": "orbits",
+      "keywords": [
+        "orbital",
+        "elements",
+        "state",
+        "vector",
+        "kepler",
+        "convert",
+        "classical"
+      ],
+      "inputSchema": {
+        "properties": {
+          "state_vector": {
+            "additionalProperties": true,
+            "title": "State Vector",
+            "type": "object",
+            "description": "Dict with position_m and velocity_ms arrays"
+          }
+        },
+        "required": [
+          "state_vector"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "state_vector": {
+          "position_m": [
+            7000000.0,
+            0.0,
+            0.0
+          ],
+          "velocity_ms": [
+            0.0,
+            7546.0,
+            0.0
+          ],
+          "epoch_utc": "2026-01-01T00:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "propagate_orbit_j2",
+      "description": "Propagate satellite orbit with J2 perturbations",
+      "domain": "orbits",
+      "keywords": [
+        "orbit",
+        "propagate",
+        "j2",
+        "perturbation",
+        "satellite",
+        "trajectory",
+        "prediction"
+      ],
+      "inputSchema": {
+        "properties": {
+          "initial_state": {
+            "additionalProperties": true,
+            "title": "Initial State",
+            "type": "object",
+            "description": "Initial orbital elements or state vector"
+          },
+          "propagation_time_s": {
+            "title": "Propagation Time S",
+            "type": "number",
+            "description": "Propagation time span in seconds"
+          },
+          "time_step_s": {
+            "default": 60.0,
+            "title": "Time Step S",
+            "type": "number",
+            "description": "Time step for propagation in seconds"
+          },
+          "max_points": {
+            "default": 200,
+            "title": "Max Points",
+            "type": "integer",
+            "description": "Maximum states returned (2-5000, default 200), evenly spaced"
+          }
+        },
+        "required": [
+          "initial_state",
+          "propagation_time_s"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "initial_state": {
+          "semi_major_axis_m": 6778000.0,
+          "eccentricity": 0.001,
+          "inclination_deg": 51.6,
+          "raan_deg": 0.0,
+          "arg_periapsis_deg": 0.0,
+          "true_anomaly_deg": 0.0,
+          "epoch_utc": "2026-01-01T00:00:00Z"
+        },
+        "propagation_time_s": 5400,
+        "time_step_s": 60
+      }
+    },
+    {
+      "name": "calculate_ground_track",
+      "description": "Calculate satellite ground track from orbital state",
+      "domain": "orbits",
+      "keywords": [
+        "ground",
+        "track",
+        "satellite",
+        "orbit",
+        "latitude",
+        "longitude",
+        "path"
+      ],
+      "inputSchema": {
+        "properties": {
+          "orbital_state": {
+            "additionalProperties": true,
+            "title": "Orbital State",
+            "type": "object",
+            "description": "Orbital state (elements or state vector)"
+          },
+          "duration_s": {
+            "title": "Duration S",
+            "type": "number",
+            "description": "Duration for ground track calculation"
+          },
+          "time_step_s": {
+            "default": 60.0,
+            "title": "Time Step S",
+            "type": "number",
+            "description": "Time step for ground track points"
+          },
+          "max_points": {
+            "default": 200,
+            "title": "Max Points",
+            "type": "integer",
+            "description": "Maximum points returned (2-5000, default 200), evenly spaced"
+          }
+        },
+        "required": [
+          "orbital_state",
+          "duration_s"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "orbital_state": {
+          "semi_major_axis_m": 6778000.0,
+          "eccentricity": 0.001,
+          "inclination_deg": 51.6,
+          "raan_deg": 0.0,
+          "arg_periapsis_deg": 0.0,
+          "true_anomaly_deg": 0.0,
+          "epoch_utc": "2026-01-01T00:00:00Z"
+        },
+        "duration_s": 5400,
+        "time_step_s": 60
+      }
+    },
+    {
+      "name": "hohmann_transfer",
+      "description": "Compute delta-v and transfer time between two circular Earth orbits",
+      "domain": "orbits",
+      "keywords": [
+        "hohmann",
+        "transfer",
+        "orbit",
+        "delta-v",
+        "maneuver",
+        "circular",
+        "leo",
+        "geo"
+      ],
+      "inputSchema": {
+        "properties": {
+          "r1_m": {
+            "title": "R1 M",
+            "type": "number",
+            "description": "Initial orbit radius in meters from Earth’s center"
+          },
+          "r2_m": {
+            "title": "R2 M",
+            "type": "number",
+            "description": "Final orbit radius in meters from Earth’s center"
+          }
+        },
+        "required": [
+          "r1_m",
+          "r2_m"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "r1_m": 6778000.0,
+        "r2_m": 42164000.0
+      }
+    },
+    {
+      "name": "orbital_rendezvous_planning",
+      "description": "Plan spacecraft rendezvous maneuvers",
+      "domain": "orbits",
+      "keywords": [
+        "rendezvous",
+        "docking",
+        "spacecraft",
+        "approach",
+        "maneuver",
+        "relative",
+        "motion"
+      ],
+      "inputSchema": {
+        "properties": {
+          "chaser_elements": {
+            "additionalProperties": true,
+            "title": "Chaser Elements",
+            "type": "object",
+            "description": "Chaser spacecraft orbital elements"
+          },
+          "target_elements": {
+            "additionalProperties": true,
+            "title": "Target Elements",
+            "type": "object",
+            "description": "Target spacecraft orbital elements"
+          },
+          "rendezvous_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rendezvous Options",
+            "description": "Reserved for future planning parameters (currently unused)"
+          }
+        },
+        "required": [
+          "chaser_elements",
+          "target_elements"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "chaser_elements": {
+          "semi_major_axis_m": 6778000.0,
+          "eccentricity": 0.001,
+          "inclination_deg": 51.6,
+          "raan_deg": 0.0,
+          "arg_periapsis_deg": 0.0,
+          "true_anomaly_deg": 0.0,
+          "epoch_utc": "2026-01-01T00:00:00Z"
+        },
+        "target_elements": {
+          "semi_major_axis_m": 6790000.0,
+          "eccentricity": 0.001,
+          "inclination_deg": 51.6,
+          "raan_deg": 0.0,
+          "arg_periapsis_deg": 0.0,
+          "true_anomaly_deg": 10.0,
+          "epoch_utc": "2026-01-01T00:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "optimize_thrust_profile",
+      "description": "Optimize rocket thrust profile for efficiency",
+      "domain": "optimization",
+      "keywords": [
+        "thrust",
+        "profile",
+        "optimize",
+        "efficiency",
+        "rocket",
+        "propulsion"
+      ],
+      "inputSchema": {
+        "properties": {
+          "rocket_geometry": {
+            "additionalProperties": true,
+            "title": "Rocket Geometry",
+            "type": "object",
+            "description": "Rocket geometry parameters"
+          },
+          "burn_time_s": {
+            "title": "Burn Time S",
+            "type": "number",
+            "description": "Burn time in seconds"
+          },
+          "total_impulse_target": {
+            "title": "Total Impulse Target",
+            "type": "number",
+            "description": "Target total impulse in N⋅s"
+          },
+          "n_segments": {
+            "default": 5,
+            "title": "N Segments",
+            "type": "integer",
+            "description": "Number of thrust segments"
+          },
+          "objective": {
+            "default": "max_altitude",
+            "enum": [
+              "max_altitude",
+              "min_max_q",
+              "min_gravity_loss"
+            ],
+            "title": "Objective",
+            "type": "string",
+            "description": "Optimization objective function"
+          }
+        },
+        "required": [
+          "rocket_geometry",
+          "burn_time_s",
+          "total_impulse_target"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "rocket_geometry": {
+          "dry_mass_kg": 20.0,
+          "propellant_mass_kg": 80.0,
+          "diameter_m": 0.2,
+          "length_m": 3.0,
+          "cd": 0.4
+        },
+        "burn_time_s": 8.0,
+        "total_impulse_target": 32000.0,
+        "n_segments": 3
+      }
+    },
+    {
+      "name": "trajectory_sensitivity_analysis",
+      "description": "Perform sensitivity analysis on trajectory parameters",
+      "domain": "optimization",
+      "keywords": [
+        "sensitivity",
+        "analysis",
+        "trajectory",
+        "variation",
+        "uncertainty",
+        "parameter"
+      ],
+      "inputSchema": {
+        "properties": {
+          "rocket_geometry": {
+            "additionalProperties": true,
+            "title": "Rocket Geometry",
+            "type": "object",
+            "description": "Baseline rocket geometry"
+          },
+          "parameter_variations": {
+            "additionalProperties": true,
+            "title": "Parameter Variations",
+            "type": "object",
+            "description": "Parameters to vary (dry_mass_kg, propellant_mass_kg, diameter_m, cd) mapped to lists of values"
+          },
+          "analysis_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Analysis Options",
+            "description": "Optional analysis settings: objective is one of \"max_altitude\" (default), \"max_velocity\", \"specific_impulse\""
+          }
+        },
+        "required": [
+          "rocket_geometry",
+          "parameter_variations"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "rocket_geometry": {
+          "dry_mass_kg": 20.0,
+          "propellant_mass_kg": 80.0,
+          "diameter_m": 0.2,
+          "length_m": 3.0,
+          "cd": 0.4,
+          "thrust_curve": [
+            [
+              0.0,
+              4000.0
+            ],
+            [
+              8.0,
+              4000.0
+            ],
+            [
+              8.1,
+              0.0
+            ]
+          ]
+        },
+        "parameter_variations": {
+          "cd": [
+            0.35,
+            0.45
+          ]
+        }
+      }
+    },
+    {
+      "name": "genetic_algorithm_optimization",
+      "description": "Perform genetic algorithm-based trajectory optimization",
+      "domain": "optimization",
+      "keywords": [
+        "genetic",
+        "algorithm",
+        "ga",
+        "optimization",
+        "evolutionary",
+        "trajectory"
+      ],
+      "inputSchema": {
+        "properties": {
+          "optimization_problem": {
+            "additionalProperties": true,
+            "title": "Optimization Problem",
+            "type": "object",
+            "description": "{trajectory: [waypoints], objective, constraints}"
+          },
+          "ga_parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ga Parameters",
+            "description": "Optional {population_size, generations, mutation_rate, crossover_rate, elite_size, seed}"
+          }
+        },
+        "required": [
+          "optimization_problem"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "optimization_problem": {
+          "trajectory": [
+            {
+              "time_s": 0.0,
+              "position_m": [
+                7000000.0,
+                0.0,
+                0.0
+              ],
+              "velocity_ms": [
+                0.0,
+                7546.0,
+                0.0
+              ]
+            },
+            {
+              "time_s": 600.0,
+              "position_m": [
+                6250000.0,
+                3150000.0,
+                0.0
+              ],
+              "velocity_ms": [
+                -3400.0,
+                6740.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        "ga_parameters": {
+          "population_size": 10,
+          "generations": 5,
+          "seed": 1
+        }
+      }
+    },
+    {
+      "name": "particle_swarm_optimization",
+      "description": "Perform particle swarm optimization for trajectory design",
+      "domain": "optimization",
+      "keywords": [
+        "particle",
+        "swarm",
+        "pso",
+        "optimization",
+        "trajectory",
+        "global"
+      ],
+      "inputSchema": {
+        "properties": {
+          "optimization_problem": {
+            "additionalProperties": true,
+            "title": "Optimization Problem",
+            "type": "object",
+            "description": "{trajectory: [waypoints], objective, constraints}"
+          },
+          "pso_parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pso Parameters",
+            "description": "Optional {num_particles, max_iterations, w, c1, c2, convergence_tolerance, seed}"
+          }
+        },
+        "required": [
+          "optimization_problem"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "optimization_problem": {
+          "trajectory": [
+            {
+              "time_s": 0.0,
+              "position_m": [
+                7000000.0,
+                0.0,
+                0.0
+              ],
+              "velocity_ms": [
+                0.0,
+                7546.0,
+                0.0
+              ]
+            },
+            {
+              "time_s": 600.0,
+              "position_m": [
+                6250000.0,
+                3150000.0,
+                0.0
+              ],
+              "velocity_ms": [
+                -3400.0,
+                6740.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        "pso_parameters": {
+          "num_particles": 10,
+          "max_iterations": 5,
+          "seed": 1
+        }
+      }
+    },
+    {
+      "name": "porkchop_plot_analysis",
+      "description": "Generate porkchop plot for interplanetary transfer opportunities",
+      "domain": "optimization",
+      "keywords": [
+        "porkchop",
+        "interplanetary",
+        "transfer",
+        "launch",
+        "window",
+        "delta-v",
+        "mars"
+      ],
+      "inputSchema": {
+        "properties": {
+          "departure_body": {
+            "title": "Departure Body",
+            "type": "string",
+            "description": "Departure celestial body"
+          },
+          "arrival_body": {
+            "title": "Arrival Body",
+            "type": "string",
+            "description": "Arrival celestial body"
+          },
+          "departure_date_range": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Departure Date Range",
+            "type": "array",
+            "description": "Range of departure dates"
+          },
+          "arrival_date_range": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Arrival Date Range",
+            "type": "array",
+            "description": "Range of arrival dates"
+          },
+          "analysis_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Analysis Options",
+            "description": "Optional analysis settings: min_tof_days (default 100) and max_tof_days (default 400)"
+          }
+        },
+        "required": [
+          "departure_body",
+          "arrival_body",
+          "departure_date_range",
+          "arrival_date_range"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "departure_body": "Earth",
+        "arrival_body": "Mars",
+        "departure_date_range": [
+          "2026-10-15T00:00:00Z",
+          "2026-11-01T00:00:00Z"
+        ],
+        "arrival_date_range": [
+          "2027-08-15T00:00:00Z",
+          "2027-09-01T00:00:00Z"
+        ]
+      }
+    },
+    {
+      "name": "monte_carlo_uncertainty_analysis",
+      "description": "Perform Monte Carlo uncertainty quantification on trajectories",
+      "domain": "optimization",
+      "keywords": [
+        "monte",
+        "carlo",
+        "uncertainty",
+        "quantification",
+        "statistical",
+        "dispersion"
+      ],
+      "inputSchema": {
+        "properties": {
+          "nominal_trajectory": {
+            "additionalProperties": true,
+            "title": "Nominal Trajectory",
+            "type": "object",
+            "description": "{trajectory: [waypoints]}"
+          },
+          "uncertainty_parameters": {
+            "additionalProperties": true,
+            "title": "Uncertainty Parameters",
+            "type": "object",
+            "description": "1-sigma errors {position_m: {std}, velocity_ms: {std}, thrust_n: {std}}"
+          },
+          "n_samples": {
+            "default": 1000,
+            "title": "N Samples",
+            "type": "integer",
+            "description": "Number of Monte Carlo samples (2-50,000)"
+          },
+          "analysis_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Analysis Options",
+            "description": "Optional {seed}"
+          }
+        },
+        "required": [
+          "nominal_trajectory",
+          "uncertainty_parameters"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "nominal_trajectory": {
+          "trajectory": [
+            {
+              "time_s": 0.0,
+              "position_m": [
+                7000000.0,
+                0.0,
+                0.0
+              ],
+              "velocity_ms": [
+                0.0,
+                7546.0,
+                0.0
+              ]
+            },
+            {
+              "time_s": 600.0,
+              "position_m": [
+                6250000.0,
+                3150000.0,
+                0.0
+              ],
+              "velocity_ms": [
+                -3400.0,
+                6740.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        "uncertainty_parameters": {
+          "position_m": {
+            "std": 10.0
+          }
+        },
+        "n_samples": 50,
+        "analysis_options": {
+          "seed": 1
+        }
+      }
+    },
+    {
+      "name": "format_data_for_tool",
+      "description": "Help format data in the correct format for a specific aerospace-mcp tool using LLM",
+      "domain": "agents",
+      "keywords": [
+        "format",
+        "data",
+        "helper",
+        "llm",
+        "assistant",
+        "convert"
+      ],
+      "inputSchema": {
+        "properties": {
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string",
+            "description": "Name of the aerospace-mcp tool to format data for"
+          },
+          "user_requirements": {
+            "title": "User Requirements",
+            "type": "string",
+            "description": "Description of what the user wants to accomplish"
+          },
+          "raw_data": {
+            "default": "",
+            "title": "Raw Data",
+            "type": "string",
+            "description": "Any raw data that needs to be formatted"
+          }
+        },
+        "required": [
+          "tool_name",
+          "user_requirements"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "tool_name": "convert_units",
+        "user_requirements": "100 knots to m/s"
+      }
+    },
+    {
+      "name": "select_aerospace_tool",
+      "description": "Help select the most appropriate aerospace-mcp tool for a given task using LLM",
+      "domain": "agents",
+      "keywords": [
+        "select",
+        "recommend",
+        "tool",
+        "llm",
+        "assistant",
+        "help"
+      ],
+      "inputSchema": {
+        "properties": {
+          "user_task": {
+            "title": "User Task",
+            "type": "string",
+            "description": "Description of what the user wants to accomplish"
+          },
+          "user_context": {
+            "default": "",
+            "title": "User Context",
+            "type": "string",
+            "description": "Additional context about the user's situation"
+          }
+        },
+        "required": [
+          "user_task"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "user_task": "convert 100 knots to m/s"
+      }
+    },
+    {
+      "name": "kalman_filter_state_estimation",
+      "description": "Kalman filter for aircraft/spacecraft state estimation from noisy sensor measurements (linear models; extended Kalman filter for the two-body orbital model)",
+      "domain": "gnc",
+      "keywords": [
+        "kalman",
+        "filter",
+        "estimation",
+        "sensor",
+        "fusion",
+        "navigation",
+        "ekf",
+        "tracking"
+      ],
+      "inputSchema": {
+        "properties": {
+          "initial_state": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Initial State",
+            "type": "array",
+            "description": "Initial state vector estimate"
+          },
+          "initial_covariance": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Initial Covariance",
+            "type": "array",
+            "description": "Initial state covariance matrix (P0)"
+          },
+          "process_noise": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Process Noise",
+            "type": "array",
+            "description": "Process noise covariance matrix (Q)"
+          },
+          "measurement_noise": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Measurement Noise",
+            "type": "array",
+            "description": "Measurement noise covariance matrix (R)"
+          },
+          "measurements": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Measurements",
+            "type": "array",
+            "description": "Time-series of measurements {z, time?, H?}; H (m x n) required when len(z) != n"
+          },
+          "dynamics_model": {
+            "default": "constant_velocity",
+            "title": "Dynamics Model",
+            "type": "string",
+            "description": "Dynamics model type: constant_velocity, constant_acceleration, orbital, static"
+          },
+          "dt": {
+            "default": 1.0,
+            "title": "Dt",
+            "type": "number",
+            "description": "Default time step (s) for measurements without a time"
+          },
+          "initial_time": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Initial Time",
+            "description": "Optional time of the initial state (default: dt before the first measurement)"
+          }
+        },
+        "required": [
+          "initial_state",
+          "initial_covariance",
+          "process_noise",
+          "measurement_noise",
+          "measurements"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "initial_state": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "initial_covariance": [
+          [
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            1
+          ]
+        ],
+        "process_noise": [
+          [
+            0.0001,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0.0001,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0.0001,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0.0001
+          ]
+        ],
+        "measurement_noise": [
+          [
+            0.01,
+            0
+          ],
+          [
+            0,
+            0.01
+          ]
+        ],
+        "measurements": [
+          {
+            "time": 1.0,
+            "z": [
+              1.0,
+              2.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 2.0,
+            "z": [
+              2.0,
+              4.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 3.0,
+            "z": [
+              3.0,
+              6.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 4.0,
+            "z": [
+              4.0,
+              8.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 5.0,
+            "z": [
+              5.0,
+              10.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 6.0,
+            "z": [
+              6.0,
+              12.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 7.0,
+            "z": [
+              7.0,
+              14.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 8.0,
+            "z": [
+              8.0,
+              16.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 9.0,
+            "z": [
+              9.0,
+              18.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 10.0,
+            "z": [
+              10.0,
+              20.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 11.0,
+            "z": [
+              11.0,
+              22.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 12.0,
+            "z": [
+              12.0,
+              24.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 13.0,
+            "z": [
+              13.0,
+              26.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 14.0,
+            "z": [
+              14.0,
+              28.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 15.0,
+            "z": [
+              15.0,
+              30.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 16.0,
+            "z": [
+              16.0,
+              32.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 17.0,
+            "z": [
+              17.0,
+              34.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 18.0,
+            "z": [
+              18.0,
+              36.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 19.0,
+            "z": [
+              19.0,
+              38.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          },
+          {
+            "time": 20.0,
+            "z": [
+              20.0,
+              40.0
+            ],
+            "H": [
+              [
+                1,
+                0,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0,
+                0
+              ]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lqr_controller_design",
+      "description": "Design Linear Quadratic Regulator (LQR) optimal controller for state-space systems",
+      "domain": "gnc",
+      "keywords": [
+        "lqr",
+        "controller",
+        "optimal",
+        "control",
+        "gain",
+        "stability",
+        "feedback",
+        "design"
+      ],
+      "inputSchema": {
+        "properties": {
+          "A_matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "A Matrix",
+            "type": "array",
+            "description": "State matrix (n x n) - system dynamics"
+          },
+          "B_matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "B Matrix",
+            "type": "array",
+            "description": "Input matrix (n x m) - control influence"
+          },
+          "Q_matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Q Matrix",
+            "type": "array",
+            "description": "State weighting matrix (n x n)"
+          },
+          "R_matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "R Matrix",
+            "type": "array",
+            "description": "Input weighting matrix (m x m)"
+          },
+          "state_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State Names",
+            "description": "Optional names for states"
+          },
+          "input_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Input Names",
+            "description": "Optional names for control inputs"
+          }
+        },
+        "required": [
+          "A_matrix",
+          "B_matrix",
+          "Q_matrix",
+          "R_matrix"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "A_matrix": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "B_matrix": [
+          [
+            0
+          ],
+          [
+            1
+          ]
+        ],
+        "Q_matrix": [
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "R_matrix": [
+          [
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "name": "density_altitude_calculator",
+      "description": "Calculate density altitude from pressure altitude and temperature for performance planning",
+      "domain": "performance",
+      "keywords": [
+        "density",
+        "altitude",
+        "pressure",
+        "temperature",
+        "performance",
+        "isa",
+        "atmosphere"
+      ],
+      "inputSchema": {
+        "properties": {
+          "pressure_altitude_ft": {
+            "title": "Pressure Altitude Ft",
+            "type": "number",
+            "description": "Pressure altitude in feet"
+          },
+          "temperature_c": {
+            "title": "Temperature C",
+            "type": "number",
+            "description": "Outside air temperature in Celsius"
+          },
+          "dewpoint_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Dewpoint C",
+            "description": "Optional dewpoint for humidity correction"
+          }
+        },
+        "required": [
+          "pressure_altitude_ft",
+          "temperature_c"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "pressure_altitude_ft": 5000,
+        "temperature_c": 30
+      }
+    },
+    {
+      "name": "true_airspeed_converter",
+      "description": "Convert between IAS, CAS, EAS, TAS, and Mach number at different altitudes",
+      "domain": "performance",
+      "keywords": [
+        "airspeed",
+        "true",
+        "indicated",
+        "calibrated",
+        "equivalent",
+        "mach",
+        "conversion",
+        "tas",
+        "ias",
+        "cas",
+        "eas"
+      ],
+      "inputSchema": {
+        "properties": {
+          "speed_value": {
+            "title": "Speed Value",
+            "type": "number",
+            "description": "Input speed value (knots or Mach)"
+          },
+          "speed_type": {
+            "enum": [
+              "IAS",
+              "CAS",
+              "EAS",
+              "TAS",
+              "MACH"
+            ],
+            "title": "Speed Type",
+            "type": "string",
+            "description": "Input type: IAS, CAS, EAS, TAS, or MACH"
+          },
+          "altitude_ft": {
+            "title": "Altitude Ft",
+            "type": "number",
+            "description": "Pressure altitude in feet"
+          },
+          "temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Temperature C",
+            "description": "Outside air temperature (optional, uses ISA if not provided)"
+          },
+          "position_error_kts": {
+            "default": 0,
+            "title": "Position Error Kts",
+            "type": "number",
+            "description": "Position error correction in knots"
+          }
+        },
+        "required": [
+          "speed_value",
+          "speed_type",
+          "altitude_ft"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "speed_value": 250,
+        "speed_type": "CAS",
+        "altitude_ft": 10000
+      }
+    },
+    {
+      "name": "stall_speed_calculator",
+      "description": "Calculate stall speeds for different aircraft configurations (clean, takeoff, landing)",
+      "domain": "performance",
+      "keywords": [
+        "stall",
+        "speed",
+        "vs0",
+        "vs1",
+        "vref",
+        "lift",
+        "flaps",
+        "configuration"
+      ],
+      "inputSchema": {
+        "properties": {
+          "weight_kg": {
+            "title": "Weight Kg",
+            "type": "number",
+            "description": "Aircraft weight in kg"
+          },
+          "wing_area_m2": {
+            "title": "Wing Area M2",
+            "type": "number",
+            "description": "Wing reference area in m²"
+          },
+          "cl_max_clean": {
+            "title": "Cl Max Clean",
+            "type": "number",
+            "description": "Maximum lift coefficient in clean configuration"
+          },
+          "cl_max_takeoff": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cl Max Takeoff",
+            "description": "Max CL with takeoff flaps (optional)"
+          },
+          "cl_max_landing": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cl Max Landing",
+            "description": "Max CL with landing flaps (optional)"
+          },
+          "altitude_ft": {
+            "default": 0,
+            "title": "Altitude Ft",
+            "type": "number",
+            "description": "Pressure altitude in feet"
+          },
+          "load_factor": {
+            "default": 1.0,
+            "title": "Load Factor",
+            "type": "number",
+            "description": "Load factor (default 1.0)"
+          }
+        },
+        "required": [
+          "weight_kg",
+          "wing_area_m2",
+          "cl_max_clean"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "weight_kg": 1100,
+        "wing_area_m2": 16.2,
+        "cl_max_clean": 1.6
+      }
+    },
+    {
+      "name": "weight_and_balance",
+      "description": "Calculate aircraft center of gravity and verify within limits for loading",
+      "domain": "performance",
+      "keywords": [
+        "weight",
+        "balance",
+        "cg",
+        "center",
+        "gravity",
+        "loading",
+        "moment",
+        "arm"
+      ],
+      "inputSchema": {
+        "properties": {
+          "basic_empty_weight_kg": {
+            "title": "Basic Empty Weight Kg",
+            "type": "number",
+            "description": "Basic empty weight in kg"
+          },
+          "basic_empty_arm_m": {
+            "title": "Basic Empty Arm M",
+            "type": "number",
+            "description": "Basic empty weight CG arm in meters"
+          },
+          "fuel_kg": {
+            "title": "Fuel Kg",
+            "type": "number",
+            "description": "Fuel load in kg"
+          },
+          "fuel_arm_m": {
+            "title": "Fuel Arm M",
+            "type": "number",
+            "description": "Fuel tank CG arm in meters"
+          },
+          "payload_items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Payload Items",
+            "type": "array",
+            "description": "List of payload items with weight_kg, arm_m, name"
+          },
+          "forward_cg_limit_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Forward Cg Limit M",
+            "description": "Forward CG limit (optional)"
+          },
+          "aft_cg_limit_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Aft Cg Limit M",
+            "description": "Aft CG limit (optional)"
+          },
+          "max_takeoff_weight_kg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Takeoff Weight Kg",
+            "description": "Maximum takeoff weight (optional)"
+          },
+          "mac_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mac M",
+            "description": "Mean aerodynamic chord length (optional, for %MAC calculation)"
+          },
+          "lemac_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lemac M",
+            "description": "Leading edge of MAC position (optional, for %MAC calculation)"
+          }
+        },
+        "required": [
+          "basic_empty_weight_kg",
+          "basic_empty_arm_m",
+          "fuel_kg",
+          "fuel_arm_m",
+          "payload_items"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "basic_empty_weight_kg": 770,
+        "basic_empty_arm_m": 1.0,
+        "fuel_kg": 100,
+        "fuel_arm_m": 1.2,
+        "payload_items": [
+          {
+            "name": "pilot",
+            "weight_kg": 80,
+            "arm_m": 0.95
+          }
+        ]
+      }
+    },
+    {
+      "name": "takeoff_performance",
+      "description": "Calculate takeoff field length, V-speeds, and climb gradient",
+      "domain": "performance",
+      "keywords": [
+        "takeoff",
+        "distance",
+        "v1",
+        "vr",
+        "v2",
+        "ground",
+        "roll",
+        "climb",
+        "performance"
+      ],
+      "inputSchema": {
+        "properties": {
+          "weight_kg": {
+            "title": "Weight Kg",
+            "type": "number",
+            "description": "Takeoff weight in kg"
+          },
+          "pressure_altitude_ft": {
+            "title": "Pressure Altitude Ft",
+            "type": "number",
+            "description": "Airport pressure altitude"
+          },
+          "temperature_c": {
+            "title": "Temperature C",
+            "type": "number",
+            "description": "Outside air temperature"
+          },
+          "wind_kts": {
+            "default": 0,
+            "title": "Wind Kts",
+            "type": "number",
+            "description": "Headwind (+) or tailwind (-) in knots"
+          },
+          "runway_slope_pct": {
+            "default": 0,
+            "title": "Runway Slope Pct",
+            "type": "number",
+            "description": "Runway slope in percent"
+          },
+          "runway_condition": {
+            "default": "dry",
+            "enum": [
+              "dry",
+              "wet",
+              "contaminated"
+            ],
+            "title": "Runway Condition",
+            "type": "string",
+            "description": "dry, wet, or contaminated"
+          },
+          "thrust_to_weight": {
+            "default": 0.3,
+            "title": "Thrust To Weight",
+            "type": "number",
+            "description": "Thrust-to-weight ratio"
+          },
+          "cl_max_takeoff": {
+            "default": 1.8,
+            "title": "Cl Max Takeoff",
+            "type": "number",
+            "description": "Maximum lift coefficient in takeoff config"
+          },
+          "wing_area_m2": {
+            "default": 100,
+            "title": "Wing Area M2",
+            "type": "number",
+            "description": "Wing reference area in m²"
+          },
+          "cd0": {
+            "default": 0.025,
+            "title": "Cd0",
+            "type": "number",
+            "description": "Zero-lift drag coefficient"
+          },
+          "oswald_e": {
+            "default": 0.8,
+            "title": "Oswald E",
+            "type": "number",
+            "description": "Oswald efficiency factor"
+          },
+          "aspect_ratio": {
+            "default": 9,
+            "title": "Aspect Ratio",
+            "type": "number",
+            "description": "Wing aspect ratio"
+          }
+        },
+        "required": [
+          "weight_kg",
+          "pressure_altitude_ft",
+          "temperature_c"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "weight_kg": 70000,
+        "pressure_altitude_ft": 0,
+        "temperature_c": 15
+      }
+    },
+    {
+      "name": "landing_performance",
+      "description": "Calculate landing distance including approach speed and runway factors",
+      "domain": "performance",
+      "keywords": [
+        "landing",
+        "distance",
+        "vref",
+        "approach",
+        "ground",
+        "roll",
+        "braking",
+        "performance"
+      ],
+      "inputSchema": {
+        "properties": {
+          "weight_kg": {
+            "title": "Weight Kg",
+            "type": "number",
+            "description": "Landing weight in kg"
+          },
+          "pressure_altitude_ft": {
+            "title": "Pressure Altitude Ft",
+            "type": "number",
+            "description": "Airport pressure altitude"
+          },
+          "temperature_c": {
+            "title": "Temperature C",
+            "type": "number",
+            "description": "Outside air temperature"
+          },
+          "wind_kts": {
+            "default": 0,
+            "title": "Wind Kts",
+            "type": "number",
+            "description": "Headwind (+) or tailwind (-) in knots"
+          },
+          "runway_slope_pct": {
+            "default": 0,
+            "title": "Runway Slope Pct",
+            "type": "number",
+            "description": "Runway slope in percent"
+          },
+          "runway_condition": {
+            "default": "dry",
+            "enum": [
+              "dry",
+              "wet",
+              "contaminated"
+            ],
+            "title": "Runway Condition",
+            "type": "string",
+            "description": "dry, wet, or contaminated"
+          },
+          "cl_max_landing": {
+            "default": 2.2,
+            "title": "Cl Max Landing",
+            "type": "number",
+            "description": "Maximum lift coefficient in landing config"
+          },
+          "wing_area_m2": {
+            "default": 100,
+            "title": "Wing Area M2",
+            "type": "number",
+            "description": "Wing reference area in m²"
+          },
+          "vref_factor": {
+            "default": 1.3,
+            "title": "Vref Factor",
+            "type": "number",
+            "description": "Approach speed factor (typically 1.3)"
+          },
+          "approach_angle_deg": {
+            "default": 3.0,
+            "title": "Approach Angle Deg",
+            "type": "number",
+            "description": "Approach angle in degrees"
+          }
+        },
+        "required": [
+          "weight_kg",
+          "pressure_altitude_ft",
+          "temperature_c"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "weight_kg": 60000,
+        "pressure_altitude_ft": 0,
+        "temperature_c": 15
+      }
+    },
+    {
+      "name": "fuel_reserve_calculator",
+      "description": "Calculate required fuel reserves per aviation regulations (FAR/JAR/ICAO)",
+      "domain": "performance",
+      "keywords": [
+        "fuel",
+        "reserve",
+        "contingency",
+        "far",
+        "jar",
+        "icao",
+        "regulation",
+        "planning"
+      ],
+      "inputSchema": {
+        "properties": {
+          "regulation": {
+            "enum": [
+              "FAR_91",
+              "FAR_91_IFR",
+              "FAR_91_VFR_DAY",
+              "FAR_91_VFR_NIGHT",
+              "FAR_121",
+              "FAR_121_DOMESTIC",
+              "FAR_121_FLAG",
+              "JAR_OPS",
+              "ICAO"
+            ],
+            "title": "Regulation",
+            "type": "string",
+            "description": "Regulatory framework: FAR_91_IFR, FAR_91_VFR_DAY, FAR_91_VFR_NIGHT, FAR_121_DOMESTIC, FAR_121_FLAG, JAR_OPS, or ICAO (FAR_91 = FAR_91_IFR, FAR_121 = FAR_121_DOMESTIC)"
+          },
+          "trip_fuel_kg": {
+            "title": "Trip Fuel Kg",
+            "type": "number",
+            "description": "Planned trip fuel in kg"
+          },
+          "cruise_fuel_flow_kg_hr": {
+            "title": "Cruise Fuel Flow Kg Hr",
+            "type": "number",
+            "description": "Cruise fuel flow rate in kg/hr"
+          },
+          "flight_time_min": {
+            "title": "Flight Time Min",
+            "type": "number",
+            "description": "Planned flight time in minutes"
+          },
+          "alternate_fuel_kg": {
+            "default": 0,
+            "title": "Alternate Fuel Kg",
+            "type": "number",
+            "description": "Fuel to fly to alternate airport in kg"
+          },
+          "holding_altitude_ft": {
+            "default": 1500,
+            "title": "Holding Altitude Ft",
+            "type": "number",
+            "description": "Expected holding altitude (informational only)"
+          }
+        },
+        "required": [
+          "regulation",
+          "trip_fuel_kg",
+          "cruise_fuel_flow_kg_hr",
+          "flight_time_min"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "regulation": "FAR_121_FLAG",
+        "trip_fuel_kg": 10000,
+        "cruise_fuel_flow_kg_hr": 2500,
+        "flight_time_min": 240,
+        "alternate_fuel_kg": 1500
+      }
+    },
+    {
+      "name": "lambert_problem_solver",
+      "description": "Solve Lambert's orbital boundary value problem for transfer trajectories",
+      "domain": "orbits",
+      "keywords": [
+        "lambert",
+        "transfer",
+        "trajectory",
+        "orbit",
+        "interplanetary",
+        "rendezvous",
+        "boundary",
+        "value"
+      ],
+      "inputSchema": {
+        "properties": {
+          "r1_m": {
+            "items": {
+              "type": "number"
+            },
+            "title": "R1 M",
+            "type": "array",
+            "description": "Initial position vector [x, y, z] in meters"
+          },
+          "r2_m": {
+            "items": {
+              "type": "number"
+            },
+            "title": "R2 M",
+            "type": "array",
+            "description": "Final position vector [x, y, z] in meters"
+          },
+          "tof_s": {
+            "title": "Tof S",
+            "type": "number",
+            "description": "Time of flight in seconds"
+          },
+          "direction": {
+            "default": "prograde",
+            "enum": [
+              "prograde",
+              "retrograde"
+            ],
+            "title": "Direction",
+            "type": "string",
+            "description": "Transfer direction: prograde or retrograde"
+          },
+          "num_revolutions": {
+            "default": 0,
+            "title": "Num Revolutions",
+            "type": "integer",
+            "description": "Number of complete revolutions (default 0)"
+          },
+          "central_body": {
+            "default": "earth",
+            "title": "Central Body",
+            "type": "string",
+            "description": "Central body for gravitational parameter"
+          }
+        },
+        "required": [
+          "r1_m",
+          "r2_m",
+          "tof_s"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "r1_m": [
+          5000000.0,
+          10000000.0,
+          2100000.0
+        ],
+        "r2_m": [
+          -14600000.0,
+          2500000.0,
+          7000000.0
+        ],
+        "tof_s": 3600
+      }
+    }
+  ],
+  "discovery": [
+    {
+      "name": "search_aerospace_tools",
+      "inputSchema": {
+        "properties": {
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "search_type": {
+            "default": "auto",
+            "enum": [
+              "regex",
+              "text",
+              "auto"
+            ],
+            "title": "Search Type",
+            "type": "string"
+          },
+          "max_results": {
+            "default": 5,
+            "title": "Max Results",
+            "type": "integer"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "query": "orbit propagation"
+      }
+    },
+    {
+      "name": "list_tool_categories",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "example": {}
+    }
+  ]
+}

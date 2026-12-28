@@ -2,8 +2,8 @@
 
 Skills are installed on their own (``npx skills add`` or the Claude Code
 plugin) and an agent runs their examples verbatim, so a stale parameter name
-fails silently from the user's point of view: the CLI only warns about an
-unknown ``--flag`` and the tool returns an error string. These tests run every
+can break an example: the CLI rejects unknown flags and
+tools can return errors as strings. These tests run every
 CLI example and Python snippet against the real tools and check the
 parameter reference sections against the tool signatures.
 """

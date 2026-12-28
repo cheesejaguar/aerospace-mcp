@@ -20,6 +20,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from .tool_search import TOOL_REGISTRY
+
 logger = logging.getLogger(__name__)
 
 # Check if LLM tools are enabled via environment variable
@@ -79,138 +81,56 @@ class ToolReference(BaseModel):
     examples: list[str] = []
 
 
-# Define all available aerospace-mcp tools with their schemas
+# Only examples are hand-written. Parameter names come from discovery.
+_EXAMPLES = {
+    "search_airports": [
+        'search_airports("SFO")',
+        'search_airports("London", "GB")',
+        'search_airports("Tokyo")',
+    ],
+    "plan_flight": [
+        'plan_flight({"city": "San Francisco"}, {"city": "New York"}, {"ac_type": "A320", "cruise_alt_ft": 37000}, {})',
+        'plan_flight({"city": "London", "iata": "LHR"}, {"city": "Dubai", "iata": "DXB"}, {"ac_type": "B77W", "cruise_alt_ft": 39000, "mass_kg": 220000}, {"step_km": 50.0})',
+    ],
+    "calculate_distance": [
+        "calculate_distance(40.6413, -73.7781, 33.9416, -118.4085)",
+        "calculate_distance(49.0097, 2.5479, 35.7647, 140.3864)",
+    ],
+    "get_aircraft_performance": [
+        'get_aircraft_performance("A320", 2500.0, 37000)',
+        'get_aircraft_performance("B77W", 5500.0, 39000)',
+    ],
+    "get_atmosphere_profile": [
+        "get_atmosphere_profile([0, 1000, 5000, 10000])",
+        'get_atmosphere_profile([0, 20000, 50000, 80000], "COESA")',
+    ],
+    "wind_model_simple": [
+        "wind_model_simple([10, 100, 500, 1000], 10.0)",
+        'wind_model_simple([10, 200, 1000, 3000], 15.0, 270.0, "power_law", 0.05)',
+    ],
+    "elements_to_state_vector": [
+        'elements_to_state_vector({"semi_major_axis_m": 6793000, "eccentricity": 0.001, "inclination_deg": 51.6, "raan_deg": 0.0, "arg_periapsis_deg": 0.0, "true_anomaly_deg": 0.0, "epoch_utc": "2024-01-01T12:00:00"})'
+    ],
+    "propagate_orbit_j2": [
+        'propagate_orbit_j2({"semi_major_axis_m": 6793000, "eccentricity": 0.001, "inclination_deg": 51.6, "raan_deg": 0.0, "arg_periapsis_deg": 0.0, "true_anomaly_deg": 0.0, "epoch_utc": "2024-01-01T12:00:00"}, 86400, 600)'
+    ],
+    "hohmann_transfer": [
+        "hohmann_transfer(6778000, 42164000)",
+        "hohmann_transfer(6578000, 6793000)",
+    ],
+    "rocket_3dof_trajectory": [
+        'rocket_3dof_trajectory({"dry_mass_kg": 20, "propellant_mass_kg": 80, "diameter_m": 0.2, "length_m": 3.0, "cd": 0.4, "thrust_curve": [[0, 4000], [8, 4000], [8.1, 0]]}, {"launch_angle_deg": 85}, {"dt_s": 0.05})'
+    ],
+}
 AEROSPACE_TOOLS = [
     ToolReference(
-        name="search_airports",
-        description="Search for airports by IATA code or city name",
-        parameters={
-            "query": "str - IATA code (e.g., 'SJC') or city name (e.g., 'San Jose')",
-            "country": "str | None - Optional ISO country code filter (e.g., 'US', 'JP')",
-            "query_type": "Literal['iata', 'city', 'auto'] - Type of query, defaults to 'auto'",
-        },
-        examples=[
-            'search_airports("SFO")',
-            'search_airports("London", "GB")',
-            'search_airports("Tokyo")',
-        ],
-    ),
-    ToolReference(
-        name="plan_flight",
-        description="Generate complete flight plan between airports",
-        parameters={
-            "departure": "dict - Airport info with city, iata (optional), country (optional)",
-            "arrival": "dict - Airport info with city, iata (optional), country (optional)",
-            "aircraft": "dict - Aircraft config with ac_type, cruise_alt_ft, mass_kg (all optional)",
-            "route_options": "dict - Route config with step_km (optional, default 25.0)",
-            "wind": "dict - Optional cruise wind {wind_speed_kts, wind_direction_deg}",
-        },
-        examples=[
-            'plan_flight({"city": "San Francisco"}, {"city": "New York"}, {"ac_type": "A320", "cruise_alt_ft": 37000}, {})',
-            'plan_flight({"city": "London", "iata": "LHR"}, {"city": "Dubai", "iata": "DXB"}, {"ac_type": "B77W", "cruise_alt_ft": 39000, "mass_kg": 220000}, {"step_km": 50.0})',
-        ],
-    ),
-    ToolReference(
-        name="calculate_distance",
-        description="Calculate great-circle (WGS-84 geodesic) distance between two points",
-        parameters={
-            "lat1": "float - Start latitude in degrees",
-            "lon1": "float - Start longitude in degrees",
-            "lat2": "float - End latitude in degrees",
-            "lon2": "float - End longitude in degrees",
-        },
-        examples=[
-            "calculate_distance(40.6413, -73.7781, 33.9416, -118.4085)",  # JFK-LAX
-            "calculate_distance(49.0097, 2.5479, 35.7647, 140.3864)",  # CDG-NRT
-        ],
-    ),
-    ToolReference(
-        name="get_aircraft_performance",
-        description="Get performance estimates for aircraft",
-        parameters={
-            "aircraft_type": "str - Aircraft type code (e.g., 'A320', 'B737', 'B777')",
-            "distance_km": "float - Flight distance in kilometers",
-            "cruise_altitude_ft": "float - Cruise altitude in feet (optional, default 35000)",
-        },
-        examples=[
-            'get_aircraft_performance("A320", 2500.0, 37000)',
-            'get_aircraft_performance("B77W", 5500.0, 39000)',
-        ],
-    ),
-    ToolReference(
-        name="get_atmosphere_profile",
-        description="Calculate atmospheric conditions at various altitudes",
-        parameters={
-            "altitudes_m": "List[float] - List of altitudes in meters",
-            "model_type": "Literal['ISA', 'COESA'] - Atmospheric model (default 'ISA'; both are US Standard Atmosphere 1976)",
-        },
-        examples=[
-            "get_atmosphere_profile([0, 1000, 5000, 10000])",
-            'get_atmosphere_profile([0, 20000, 50000, 80000], "COESA")',
-        ],
-    ),
-    ToolReference(
-        name="wind_model_simple",
-        description="Calculate wind profiles at various altitudes",
-        parameters={
-            "altitudes_m": "List[float] - List of altitudes in meters above ground",
-            "surface_wind_speed_ms": "float - Wind speed at the 10 m reference height in m/s (default 5.0)",
-            "surface_wind_direction_deg": "float - Wind direction in degrees (default 270)",
-            "model_type": "Literal['logarithmic', 'power_law'] - Wind profile model (default 'logarithmic')",
-            "roughness_length_m": "float - Surface roughness length in meters (default 0.03)",
-        },
-        examples=[
-            "wind_model_simple([10, 100, 500, 1000], 10.0)",
-            'wind_model_simple([10, 200, 1000, 3000], 15.0, 270.0, "power_law", 0.05)',
-        ],
-    ),
-    ToolReference(
-        name="elements_to_state_vector",
-        description="Convert orbital elements to state vector",
-        parameters={
-            "orbital_elements": "dict - Orbital elements with semi_major_axis_m, eccentricity, inclination_deg, raan_deg, arg_periapsis_deg, true_anomaly_deg, epoch_utc"
-        },
-        examples=[
-            'elements_to_state_vector({"semi_major_axis_m": 6793000, "eccentricity": 0.001, "inclination_deg": 51.6, "raan_deg": 0.0, "arg_periapsis_deg": 0.0, "true_anomaly_deg": 0.0, "epoch_utc": "2024-01-01T12:00:00"})'
-        ],
-    ),
-    ToolReference(
-        name="propagate_orbit_j2",
-        description="Propagate satellite orbit with J2 perturbations",
-        parameters={
-            "initial_state": "dict - Initial orbital elements or state vector (position_m, velocity_ms)",
-            "propagation_time_s": "float - Propagation time span in seconds",
-            "time_step_s": "float - Time step for propagation in seconds (default 60)",
-            "max_points": "int - Maximum sampled states returned (default 200)",
-        },
-        examples=[
-            'propagate_orbit_j2({"semi_major_axis_m": 6793000, "eccentricity": 0.001, "inclination_deg": 51.6, "raan_deg": 0.0, "arg_periapsis_deg": 0.0, "true_anomaly_deg": 0.0, "epoch_utc": "2024-01-01T12:00:00"}, 86400, 600)'
-        ],
-    ),
-    ToolReference(
-        name="hohmann_transfer",
-        description="Calculate Hohmann transfer orbit between two circular orbits",
-        parameters={
-            "r1_m": "float - Initial orbit radius in meters",
-            "r2_m": "float - Final orbit radius in meters",
-        },
-        examples=[
-            "hohmann_transfer(6778000, 42164000)",  # LEO to GEO
-            "hohmann_transfer(6578000, 6793000)",  # Lower LEO to ISS altitude
-        ],
-    ),
-    ToolReference(
-        name="rocket_3dof_trajectory",
-        description="Simulate 3DOF rocket trajectory with atmospheric effects",
-        parameters={
-            "rocket_geometry": "dict - dry_mass_kg, propellant_mass_kg, diameter_m, length_m, cd (optional), thrust_curve [[time_s, thrust_n], ...]",
-            "launch_conditions": "dict - launch_angle_deg from horizontal (default 90 = vertical)",
-            "simulation_options": "dict - Optional dt_s (default 0.1) and max_time_s (default 300)",
-        },
-        examples=[
-            'rocket_3dof_trajectory({"dry_mass_kg": 20, "propellant_mass_kg": 80, "diameter_m": 0.2, "length_m": 3.0, "cd": 0.4, "thrust_curve": [[0, 4000], [8, 4000], [8.1, 0]]}, {"launch_angle_deg": 85}, {"dt_s": 0.05})'
-        ],
-    ),
+        name=t.name,
+        description=t.description,
+        parameters=t.parameters,
+        examples=_EXAMPLES.get(t.name, []),
+    )
+    for t in TOOL_REGISTRY
+    if t.category != "agents"
 ]
 
 
@@ -254,18 +174,20 @@ def format_data_for_tool(
     if "OPENAI_API_KEY" not in os.environ:
         return "Error: OPENAI_API_KEY environment variable not set. Cannot use agent tools."
 
+    import inspect
+
+    from .registry import ALL_TOOLS
+
+    signature = inspect.signature(ALL_TOOLS[tool_name])
     # Build the formatting prompt
     system_prompt = f"""You are a data formatting assistant for aerospace-mcp tools. Your job is to help format data correctly for the '{tool_name}' tool.
 
 Tool Information:
 - Name: {tool_ref.name}
 - Description: {tool_ref.description}
+- Signature: {signature}
 - Parameters: {json.dumps(tool_ref.parameters, indent=2)}
 - Examples: {json.dumps(tool_ref.examples, indent=2)}
-
-User Requirements: {user_requirements}
-
-Raw Data (if provided): {raw_data}
 
 Please provide ONLY a valid JSON object with the correctly formatted parameters for this tool. Do not include any explanation or additional text - just the JSON object that can be directly used as input to the tool.
 
@@ -279,7 +201,7 @@ If the user's requirements are unclear or insufficient data is provided, return 
                 {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
-                    "content": f"Format data for {tool_name}: {user_requirements}",
+                    "content": f"Format data for {tool_name}: {user_requirements}\nRaw Data (if provided): {raw_data}",
                 },
             ],
             temperature=0.1,
@@ -290,7 +212,11 @@ If the user's requirements are unclear or insufficient data is provided, return 
 
         # Validate it's valid JSON
         try:
-            json.loads(formatted_result)
+            params = json.loads(formatted_result)
+            if not isinstance(params, dict):
+                return json.dumps({"error": "Expected a JSON object"})
+            if "error" not in params:
+                signature.bind(**params)
             return formatted_result
         except json.JSONDecodeError:
             return json.dumps(
@@ -329,25 +255,15 @@ def select_aerospace_tool(user_task: str, user_context: str = "") -> str:
     if "OPENAI_API_KEY" not in os.environ:
         return "Error: OPENAI_API_KEY environment variable not set. Cannot use agent tools."
 
-    # Build comprehensive tool catalog for the AI
-    tools_catalog = []
-    for tool in AEROSPACE_TOOLS:
-        tools_catalog.append(
-            {
-                "name": tool.name,
-                "description": tool.description,
-                "parameters": tool.parameters,
-                "examples": tool.examples,
-            }
-        )
+    # Only send tool summaries for selection. Formatting loads one schema.
+    tools_catalog = [
+        {"name": t.name, "description": t.description} for t in AEROSPACE_TOOLS
+    ]
 
     system_prompt = f"""You are an aerospace engineering assistant specialized in helping users select the right tools for their aerospace calculations and analysis tasks.
 
 Available Aerospace Tools:
 {json.dumps(tools_catalog, indent=2)}
-
-User Task: {user_task}
-User Context: {user_context}
 
 Your job is to:
 1. Analyze the user's task and context

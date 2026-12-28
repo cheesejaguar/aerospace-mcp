@@ -525,6 +525,8 @@ def transform_frames(
         raise ValueError(f"Frame must be one of {VALID_FRAMES}")
 
     x, y, z = _coerce_xyz(xyz, from_frame)
+    if from_frame == "GEODETIC" and not -90 <= x <= 90:
+        raise ValueError("Latitude must be between -90 and +90 degrees")
     if epoch_iso is None:
         epoch_iso = DEFAULT_EPOCH
 
@@ -534,8 +536,6 @@ def transform_frames(
 
     # GEODETIC is defined on the Earth-fixed ellipsoid: chain through ECEF.
     if from_frame == "GEODETIC":
-        if not -90.0 <= x <= 90.0:
-            raise ValueError("Latitude must be between -90 and +90 degrees")
         ecef = _manual_geodetic_to_ecef(x, y, z)
         if to_frame in ("ECEF", "ITRF"):
             x_e, y_e, z_e = ecef
@@ -638,6 +638,10 @@ def transform_frames_batch(
     coords = np.asarray(xyz_list, dtype=float)
     if coords.ndim != 2 or coords.shape[1] != 3:
         raise ValueError("xyz_list must be a list of [x, y, z] triples")
+    if not bool(np.all(np.isfinite(coords))):
+        raise ValueError("Coordinates must be finite")
+    if from_frame == "GEODETIC" and bool(np.any(np.abs(coords[:, 0]) > 90)):
+        raise ValueError("Latitude must be between -90 and +90 degrees")
     x = coords[:, 0]
     y = coords[:, 1]
     z = coords[:, 2]
@@ -668,8 +672,6 @@ def transform_frames_batch(
         ]
 
     elif from_frame == "GEODETIC" and to_frame in ("ECEF", "ITRF"):
-        if bool(np.any(np.abs(x) > 90.0)):
-            raise ValueError("Latitude must be between -90 and +90 degrees")
         x_new, y_new, z_new = _manual_geodetic_to_ecef_vectorized(x, y, z)
         return [
             CoordinatePoint(

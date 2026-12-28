@@ -24,6 +24,7 @@ WARNING:
 import argparse
 import inspect
 import json
+import math
 import sys
 import types
 from collections.abc import Callable
@@ -136,7 +137,10 @@ def coerce_value(raw_value: str, annotation: Any) -> Any:
 
     # float
     if annotation is float:
-        return float(raw_value)
+        value = float(raw_value)
+        if not math.isfinite(value):
+            raise ValueError("Expected a finite number")
+        return value
 
     # int
     if annotation is int:
@@ -144,6 +148,8 @@ def coerce_value(raw_value: str, annotation: Any) -> Any:
 
     # bool
     if annotation is bool:
+        if raw_value.lower() not in ("true", "1", "yes", "false", "0", "no"):
+            raise ValueError("Expected a boolean")
         return raw_value.lower() in ("true", "1", "yes")
 
     # str (default)
@@ -361,10 +367,10 @@ def cmd_run(tool_name: str, raw_args: list[str]) -> None:
     for key, raw_val in raw_kv.items():
         if key not in param_info:
             print(
-                f"Warning: Unknown parameter '{key}' for {tool_name}",
+                f"Error: Unknown parameter '{key}' for {tool_name}",
                 file=sys.stderr,
             )
-            continue
+            sys.exit(1)
         try:
             kwargs[key] = coerce_value(raw_val, param_info[key]["annotation"])
         except (json.JSONDecodeError, ValueError) as e:
